@@ -7,6 +7,7 @@ using JT_Food.Shared.BusinessLogic;
 using JT_Food.Shared.Domain.Enums;
 using JT_Food.Shared.Services.Interfaces;
 using JT_Servicos.Restaurante;
+using Microsoft.Extensions.Logging;
 
 namespace JT_Food.Shared.Services.Implementations
 {
@@ -17,6 +18,7 @@ namespace JT_Food.Shared.Services.Implementations
         private readonly ItemComandaService _itemComandaService;
         private readonly IMesaLayoutService _mesaLayoutService;
         private readonly CaixaLogic _caixaLogic;
+        private readonly ILogger<ComandaOperacionalService>? _logger;
         private static readonly System.Threading.SemaphoreSlim _aberturaLock = new(1, 1);
 
         public event Action? OnDataChanged;
@@ -26,13 +28,15 @@ namespace JT_Food.Shared.Services.Implementations
             MesaService mesaService,
             ItemComandaService itemComandaService,
             IMesaLayoutService mesaLayoutService,
-            CaixaLogic caixaLogic)
+            CaixaLogic caixaLogic,
+            ILogger<ComandaOperacionalService>? logger = null)
         {
             _comandaService = comandaService;
             _mesaService = mesaService;
             _itemComandaService = itemComandaService;
             _mesaLayoutService = mesaLayoutService;
             _caixaLogic = caixaLogic;
+            _logger = logger;
         }
 
 
@@ -458,7 +462,10 @@ namespace JT_Food.Shared.Services.Implementations
                     totalSub
                 );
             }
-            catch { }
+            catch (Exception ex)
+            {
+                _logger?.LogWarning(ex, "Falha ao atualizar status da mesa {MesaId} para Ocupada.", mesaId);
+            }
         }
 
 

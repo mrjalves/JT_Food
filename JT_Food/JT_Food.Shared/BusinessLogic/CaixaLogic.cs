@@ -8,6 +8,7 @@ using JT_Food.Shared.Domain.Enums;
 using JT_Food.Shared.Services.Implementations;
 using JT_Food.Shared.Services.Interfaces;
 using JT_Servicos.Restaurante;
+using Microsoft.Extensions.Logging;
 
 namespace JT_Food.Shared.BusinessLogic
 {
@@ -19,6 +20,7 @@ namespace JT_Food.Shared.BusinessLogic
         private readonly ComandaService _comandaService;
         private readonly MesaService _mesaService;
         private readonly IMesaLayoutService _mesaLayoutService;
+        private readonly ILogger<CaixaLogic>? _logger;
         private static readonly SemaphoreSlim _caixaLock = new(1, 1);
 
         public CaixaLogic(
@@ -27,7 +29,8 @@ namespace JT_Food.Shared.BusinessLogic
             PagamentoComandaService pagamentoComandaService,
             ComandaService comandaService,
             MesaService mesaService,
-            IMesaLayoutService mesaLayoutService)
+            IMesaLayoutService mesaLayoutService,
+            ILogger<CaixaLogic>? logger = null)
         {
             _caixaService = caixaService;
             _movimentacaoCaixaService = movimentacaoCaixaService;
@@ -35,6 +38,7 @@ namespace JT_Food.Shared.BusinessLogic
             _comandaService = comandaService;
             _mesaService = mesaService;
             _mesaLayoutService = mesaLayoutService;
+            _logger = logger;
         }
 
         public async Task<(bool Sucesso, string Mensagem, MCaixa? CaixaAtual)> ObterCaixaAbertoAsync()
@@ -96,7 +100,7 @@ namespace JT_Food.Shared.BusinessLogic
                     }
                     catch (Exception exMov)
                     {
-                        Console.WriteLine($"[CaixaLogic] Aviso ao registrar movimentação de abertura: {exMov.Message}");
+                        _logger?.LogWarning(exMov, "Aviso ao registrar movimentação de abertura do caixa {CaixaId}.", novoCaixa.Id);
                     }
                     return (true, "Caixa aberto com sucesso.");
                 }
@@ -144,7 +148,7 @@ namespace JT_Food.Shared.BusinessLogic
                     }
                     catch (Exception exMov)
                     {
-                        Console.WriteLine($"[CaixaLogic] Aviso ao registrar movimentação de fechamento: {exMov.Message}");
+                        _logger?.LogWarning(exMov, "Aviso ao registrar movimentação de fechamento do caixa {CaixaId}.", caixa.Id);
                     }
                     return (true, "Caixa fechado com sucesso.");
                 }
@@ -184,7 +188,7 @@ namespace JT_Food.Shared.BusinessLogic
                 }
                 catch (Exception exMov)
                 {
-                    Console.WriteLine($"[CaixaLogic] Aviso ao registrar movimentação de troca de operador: {exMov.Message}");
+                    _logger?.LogWarning(exMov, "Aviso ao registrar movimentação de troca de operador no caixa {CaixaId}.", caixa.Id);
                 }
 
                 return (true, "Troca de operador registrada com sucesso.");

@@ -4,82 +4,30 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Net.Http;
 using System.Net.Http.Json;
-using System.Reflection;
 using System.Threading.Tasks;
 using JT_Classes.Restaurante;
+using Microsoft.Extensions.Logging;
 
 namespace JT_Food.Shared.Services.Implementations
 {
     public class FoodPagamentoComandaService : JT_Servicos.Restaurante.PagamentoComandaService
     {
         private readonly HttpClient _client;
+        private readonly ILogger<FoodPagamentoComandaService>? _logger;
         private readonly ConcurrentDictionary<int, MPagamentoComanda> _cachePagamentos = new();
 
-        public FoodPagamentoComandaService(HttpClient? httpClient = null) : base(httpClient)
+        public FoodPagamentoComandaService(
+            HttpClient? httpClient = null,
+            IHttpClientFactory? httpClientFactory = null,
+            ILogger<FoodPagamentoComandaService>? logger = null) : base(httpClient)
         {
-            _client = httpClient ?? CriarFallbackHttpClient();
-
-            try
-            {
-                var field = typeof(JT_Servicos.JTServiceBase<MPagamentoComanda>).GetField("_httpClient", BindingFlags.Instance | BindingFlags.NonPublic);
-                field?.SetValue(this, _client);
-            }
-            catch { }
+            _logger = logger;
+            _client = FoodHttpClientHelper.ResolverHttpClient(httpClient, httpClientFactory);
+            FoodHttpClientHelper.InjetarHttpClientNaBase(this, _client, _logger);
         }
 
-        private static HttpClient CriarFallbackHttpClient()
-        {
-            string baseAddress = JT_Aplicacao.Config.Config.Instancia?.Conexao?.BaseApiUrl ?? string.Empty;
-            if (string.IsNullOrWhiteSpace(baseAddress))
-            {
-                baseAddress = JT_Aplicacao.Config.Config.Instancia?.FirebaseConfig?.BaseApiUrl 
-                           ?? JT_Aplicacao.Config.FirebaseConfig.Instancia?.BaseApiUrl 
-                           ?? "https://api.jtecsistemas.com.br";
-            }
-
-            var client = new HttpClient();
-            if (Uri.TryCreate(baseAddress, UriKind.Absolute, out var uri))
-            {
-                client.BaseAddress = uri;
-            }
-
-            var configPayload = new JT_Aplicacao.Config.ClientConfigPayload { ClientId = "JT_Food" };
-            var json = System.Text.Json.JsonSerializer.Serialize(configPayload);
-            var encoded = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(json));
-            if (!client.DefaultRequestHeaders.Contains("X-Client-Config"))
-            {
-                client.DefaultRequestHeaders.Add("X-Client-Config", encoded);
-            }
-
-            return client;
-        }
-
-        private string ObterUrlEfetiva(string relativePath)
-        {
-            if (relativePath.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
-                relativePath.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
-            {
-                return relativePath;
-            }
-
-            if (!relativePath.StartsWith("/"))
-                relativePath = "/" + relativePath;
-
-            if (_client.BaseAddress != null)
-            {
-                return $"{_client.BaseAddress.ToString().TrimEnd('/')}{relativePath}";
-            }
-
-            string baseAddress = JT_Aplicacao.Config.Config.Instancia?.Conexao?.BaseApiUrl ?? string.Empty;
-            if (string.IsNullOrWhiteSpace(baseAddress))
-            {
-                baseAddress = JT_Aplicacao.Config.Config.Instancia?.FirebaseConfig?.BaseApiUrl 
-                           ?? JT_Aplicacao.Config.FirebaseConfig.Instancia?.BaseApiUrl 
-                           ?? "https://api.jtecsistemas.com.br";
-            }
-
-            return $"{baseAddress.TrimEnd('/')}{relativePath}";
-        }
+        private string ObterUrlEfetiva(string relativePath) =>
+            FoodHttpClientHelper.ObterUrlEfetiva(_client, relativePath);
 
         public override async Task<List<MPagamentoComanda>> GetAll()
         {
@@ -106,7 +54,7 @@ namespace JT_Food.Shared.Services.Implementations
                 }
                 catch (Exception ex)
                 {
-                    Console.WriteLine($"[FoodPagamentoComandaService GetAll Error]: {ex.Message}");
+                    _logger?.LogWarning(ex, "Erro ao obter pagamentos via API.");
                 }
             }
             else
@@ -206,7 +154,7 @@ namespace JT_Food.Shared.Services.Implementations
                 }
                 catch (Exception ex)
                 {
-                    Console.WriteLine($"[FoodPagamentoComandaService SaveAsync Exception]: {ex.Message}");
+                    _logger?.LogWarning(ex, "Erro ao salvar pagamento via API.");
                 }
                 return 0;
             }
@@ -223,7 +171,7 @@ namespace JT_Food.Shared.Services.Implementations
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"[FoodPagamentoComandaService SaveAsync Base Error]: {ex.Message}");
+                _logger?.LogWarning(ex, "Erro ao salvar pagamento via serviço base.");
             }
 
             return 0;
@@ -246,7 +194,7 @@ namespace JT_Food.Shared.Services.Implementations
                 }
                 catch (Exception ex)
                 {
-                    Console.WriteLine($"[FoodPagamentoComandaService Delete Exception]: {ex.Message}");
+                    _logger?.LogWarning(ex, "Erro ao excluir pagamento {PagamentoId} via API.", id);
                     return false;
                 }
             }

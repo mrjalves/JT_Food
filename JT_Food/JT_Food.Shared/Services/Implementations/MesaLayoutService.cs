@@ -7,6 +7,7 @@ using JT_Food.Shared.Domain.Entities;
 using JT_Food.Shared.Domain.Enums;
 using JT_Food.Shared.Services.Interfaces;
 using JT_Servicos.Restaurante;
+using Microsoft.Extensions.Logging;
 
 namespace JT_Food.Shared.Services.Implementations
 {
@@ -14,14 +15,19 @@ namespace JT_Food.Shared.Services.Implementations
     {
         private readonly MesaService _mesaService;
         private readonly ComandaService _comandaService;
+        private readonly ILogger<MesaLayoutService>? _logger;
         private static readonly List<AmbienteSalao> _ambientes = new();
         private static readonly List<ElementoSalao> _elementos = new();
         private static readonly object _syncLock = new();
 
-        public MesaLayoutService(MesaService mesaService, ComandaService comandaService)
+        public MesaLayoutService(
+            MesaService mesaService,
+            ComandaService comandaService,
+            ILogger<MesaLayoutService>? logger = null)
         {
             _mesaService = mesaService;
             _comandaService = comandaService;
+            _logger = logger;
             InicializarLayoutPadrao();
         }
 
@@ -218,8 +224,10 @@ namespace JT_Food.Shared.Services.Implementations
             List<JT_Classes.Restaurante.Mesa> mesasDb = new();
             List<JT_Classes.Restaurante.Comanda> comandasDb = new();
 
-            try { mesasDb = await _mesaService.GetAll() ?? new(); } catch { }
-            try { comandasDb = await _comandaService.GetAll() ?? new(); } catch { }
+            try { mesasDb = await _mesaService.GetAll() ?? new(); }
+            catch (Exception ex) { _logger?.LogWarning(ex, "Falha ao carregar mesas na sincronização do layout."); }
+            try { comandasDb = await _comandaService.GetAll() ?? new(); }
+            catch (Exception ex) { _logger?.LogWarning(ex, "Falha ao carregar comandas na sincronização do layout."); }
 
             var comandasAbertas = comandasDb
                 .Where(c => !string.Equals(c.Status, "Fechada", StringComparison.OrdinalIgnoreCase) &&
@@ -244,7 +252,8 @@ namespace JT_Food.Shared.Services.Implementations
                 {
                     if (duplicada.Id > 0 && duplicada.Id != principal.Id)
                     {
-                        try { await _mesaService.Delete(duplicada.Id); } catch { }
+                        try { await _mesaService.Delete(duplicada.Id); }
+                        catch (Exception ex) { _logger?.LogWarning(ex, "Falha ao remover mesa duplicada {MesaId}.", duplicada.Id); }
                     }
                 }
 
@@ -277,7 +286,8 @@ namespace JT_Food.Shared.Services.Implementations
                     principal.Identificacao = nomeCanonico;
                     if (principal.Id > 0)
                     {
-                        try { await _mesaService.SaveAsync(principal); } catch { }
+                        try { await _mesaService.SaveAsync(principal); }
+                        catch (Exception ex) { _logger?.LogWarning(ex, "Falha ao atualizar status da mesa {MesaId}.", principal.Id); }
                     }
                 }
 
