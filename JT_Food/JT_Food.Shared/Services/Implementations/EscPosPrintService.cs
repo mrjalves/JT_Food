@@ -4,20 +4,24 @@ using System.IO;
 using System.Linq;
 using System.Net.Sockets;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using JT_Food.Shared.Domain.Entities;
 using JT_Food.Shared.Services.Interfaces;
+using Microsoft.Extensions.Logging;
 
 namespace JT_Food.Shared.Services.Implementations
 {
     public class EscPosPrintService : IImpressaoRedeService
     {
-        private static readonly List<ImpressoraRede> _impressoras = new();
-        private static readonly object _syncLock = new();
+        private readonly List<ImpressoraRede> _impressoras = new();
+        private readonly object _syncLock = new();
         private readonly List<(Pedido Pedido, string Setor, string Motivo)> _filaFalhas = new();
+        private readonly ILogger<EscPosPrintService>? _logger;
 
-        public EscPosPrintService()
+        public EscPosPrintService(ILogger<EscPosPrintService>? logger = null)
         {
+            _logger = logger;
             InicializarImpressorasPadrao();
         }
 
@@ -120,23 +124,25 @@ namespace JT_Food.Shared.Services.Implementations
 
             try
             {
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
                 using var client = new TcpClient();
-                var connectTask = client.ConnectAsync(impressora.EnderecoIp, impressora.PortaTcp);
-                if (await Task.WhenAny(connectTask, Task.Delay(2000)) != connectTask)
-                {
-                    impressora.UltimaImpressaoOk = false;
-                    impressora.UltimoErro = "Tempo limite esgotado (timeout 2s).";
-                    return (false, "Impressora não respondeu no IP/Porta informados (Timeout).");
-                }
+                await client.ConnectAsync(impressora.EnderecoIp, impressora.PortaTcp, cts.Token);
 
                 impressora.UltimaImpressaoOk = true;
                 impressora.UltimoErro = null;
                 return (true, $"Conexão TCP com '{impressora.NomeSetor}' realizada com sucesso!");
             }
+            catch (OperationCanceledException)
+            {
+                impressora.UltimaImpressaoOk = false;
+                impressora.UltimoErro = "Tempo limite esgotado (timeout 2s).";
+                return (false, "Impressora não respondeu no IP/Porta informados (Timeout).");
+            }
             catch (Exception ex)
             {
                 impressora.UltimaImpressaoOk = false;
                 impressora.UltimoErro = ex.Message;
+                _logger?.LogWarning(ex, "Falha de conexão TCP com impressora {Setor} ({Ip}:{Porta}).", impressora.NomeSetor, impressora.EnderecoIp, impressora.PortaTcp);
                 return (false, $"Falha de conexão com a impressora: {ex.Message}");
             }
         }
@@ -198,27 +204,29 @@ namespace JT_Food.Shared.Services.Implementations
 
             try
             {
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(3));
                 using var client = new TcpClient();
-                var connectTask = client.ConnectAsync(impressora.EnderecoIp, impressora.PortaTcp);
-                if (await Task.WhenAny(connectTask, Task.Delay(2000)) != connectTask)
-                {
-                    impressora.UltimaImpressaoOk = false;
-                    impressora.UltimoErro = "Timeout ao conectar na impressora de rede.";
-                    return (false, $"Timeout de rede na impressora '{impressora.NomeSetor}' ({impressora.EnderecoIp}:{impressora.PortaTcp}).");
-                }
+                await client.ConnectAsync(impressora.EnderecoIp, impressora.PortaTcp, cts.Token);
 
                 using var stream = client.GetStream();
-                await stream.WriteAsync(dados, 0, dados.Length);
-                await stream.FlushAsync();
+                await stream.WriteAsync(dados, cts.Token);
+                await stream.FlushAsync(cts.Token);
 
                 impressora.UltimaImpressaoOk = true;
                 impressora.UltimoErro = null;
                 return (true, $"Enviado com sucesso para '{impressora.NomeSetor}'.");
             }
+            catch (OperationCanceledException)
+            {
+                impressora.UltimaImpressaoOk = false;
+                impressora.UltimoErro = "Timeout ao conectar ou enviar dados à impressora de rede.";
+                return (false, $"Timeout de rede na impressora '{impressora.NomeSetor}' ({impressora.EnderecoIp}:{impressora.PortaTcp}).");
+            }
             catch (Exception ex)
             {
                 impressora.UltimaImpressaoOk = false;
                 impressora.UltimoErro = ex.Message;
+                _logger?.LogWarning(ex, "Falha ao imprimir em {Setor} ({Ip}:{Porta}).", impressora.NomeSetor, impressora.EnderecoIp, impressora.PortaTcp);
                 // Retorna falha detalhada para a UI exibir alerta instantâneo
                 return (false, $"Falha ao imprimir em '{impressora.NomeSetor}': {ex.Message}");
             }

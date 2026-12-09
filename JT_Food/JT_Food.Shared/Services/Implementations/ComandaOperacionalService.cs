@@ -18,6 +18,7 @@ namespace JT_Food.Shared.Services.Implementations
         private readonly ItemComandaService _itemComandaService;
         private readonly IMesaLayoutService _mesaLayoutService;
         private readonly CaixaLogic _caixaLogic;
+        private readonly IAuthPerfilService? _authPerfilService;
         private readonly ILogger<ComandaOperacionalService>? _logger;
         private static readonly System.Threading.SemaphoreSlim _aberturaLock = new(1, 1);
 
@@ -29,6 +30,7 @@ namespace JT_Food.Shared.Services.Implementations
             ItemComandaService itemComandaService,
             IMesaLayoutService mesaLayoutService,
             CaixaLogic caixaLogic,
+            IAuthPerfilService? authPerfilService = null,
             ILogger<ComandaOperacionalService>? logger = null)
         {
             _comandaService = comandaService;
@@ -36,6 +38,7 @@ namespace JT_Food.Shared.Services.Implementations
             _itemComandaService = itemComandaService;
             _mesaLayoutService = mesaLayoutService;
             _caixaLogic = caixaLogic;
+            _authPerfilService = authPerfilService;
             _logger = logger;
         }
 
@@ -371,9 +374,17 @@ namespace JT_Food.Shared.Services.Implementations
 
                 double taxaCouvertCalculada = ativarCouvert ? (valorCouvert * Math.Max(1, quantidadePessoas)) : 0.0;
 
+                var userIdAtual = _authPerfilService != null
+                    ? (await _authPerfilService.ObterUsuarioLogadoAsync()).Id
+                    : "1";
+                if (string.IsNullOrWhiteSpace(userIdAtual) || userIdAtual == "0")
+                {
+                    userIdAtual = "1";
+                }
+
                 var novaComanda = new Comanda
                 {
-                    UserId = "1",
+                    UserId = userIdAtual,
                     MesaId = mesaId,
                     NomeCliente = nomeFormatado,
                     DataAbertura = DateTime.UtcNow,
@@ -488,11 +499,7 @@ namespace JT_Food.Shared.Services.Implementations
                     var restantes = await ObterComandasDaMesaAsync(mesaAntiga);
                     if (!restantes.Any())
                     {
-                        string maNorm = mesaAntiga.Replace("Mesa ", "").Trim();
-                        var mA = todasMesas.FirstOrDefault(m =>
-                            m.Identificacao != null &&
-                            (m.Identificacao.Equals(mesaAntiga, StringComparison.OrdinalIgnoreCase) ||
-                             m.Identificacao.Replace("Mesa ", "").Trim().Equals(maNorm, StringComparison.OrdinalIgnoreCase)));
+                        var mA = todasMesas.FirstOrDefault(m => MesmaMesa(m.Identificacao, mesaAntiga));
                         if (mA != null)
                         {
                             mA.Status = StatusMesaConsts.Livre;
@@ -504,11 +511,7 @@ namespace JT_Food.Shared.Services.Implementations
                 // Ocupar nova mesa
                 if (!string.IsNullOrWhiteSpace(novaMesaId))
                 {
-                    string mnNorm = novaMesaId.Replace("Mesa ", "").Trim();
-                    var mN = todasMesas.FirstOrDefault(m =>
-                        m.Identificacao != null &&
-                        (m.Identificacao.Equals(novaMesaId, StringComparison.OrdinalIgnoreCase) ||
-                         m.Identificacao.Replace("Mesa ", "").Trim().Equals(mnNorm, StringComparison.OrdinalIgnoreCase)));
+                    var mN = todasMesas.FirstOrDefault(m => MesmaMesa(m.Identificacao, novaMesaId));
                     if (mN != null)
                     {
                         mN.Status = StatusMesaConsts.Ocupada;

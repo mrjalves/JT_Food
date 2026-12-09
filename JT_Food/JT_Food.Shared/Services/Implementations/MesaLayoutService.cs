@@ -16,9 +16,9 @@ namespace JT_Food.Shared.Services.Implementations
         private readonly MesaService _mesaService;
         private readonly ComandaService _comandaService;
         private readonly ILogger<MesaLayoutService>? _logger;
-        private static readonly List<AmbienteSalao> _ambientes = new();
-        private static readonly List<ElementoSalao> _elementos = new();
-        private static readonly object _syncLock = new();
+        private readonly List<AmbienteSalao> _ambientes = new();
+        private readonly List<ElementoSalao> _elementos = new();
+        private readonly object _syncLock = new();
 
         public MesaLayoutService(
             MesaService mesaService,

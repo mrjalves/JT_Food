@@ -5,6 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using JT_Classes.Restaurante;
 using JT_Servicos.Restaurante;
+using Microsoft.Extensions.Logging;
 
 namespace JT_Food.Shared.BusinessLogic
 {
@@ -16,6 +17,7 @@ namespace JT_Food.Shared.BusinessLogic
         private readonly ProducaoService _producaoService;
         private readonly MemoriaCalculoService _memoriaCalculoService;
         private readonly AdicionaisItemComandaService _adicionaisItemComandaService;
+        private readonly ILogger<ProducaoLogic>? _logger;
         private static readonly SemaphoreSlim _fifoLock = new(1, 1);
 
         public ProducaoLogic(
@@ -24,7 +26,8 @@ namespace JT_Food.Shared.BusinessLogic
             LoteInsumoService loteInsumoService,
             ProducaoService producaoService,
             MemoriaCalculoService memoriaCalculoService,
-            AdicionaisItemComandaService adicionaisItemComandaService)
+            AdicionaisItemComandaService adicionaisItemComandaService,
+            ILogger<ProducaoLogic>? logger = null)
         {
             _produtoService = produtoService;
             _receitaService = receitaService;
@@ -32,6 +35,7 @@ namespace JT_Food.Shared.BusinessLogic
             _producaoService = producaoService;
             _memoriaCalculoService = memoriaCalculoService;
             _adicionaisItemComandaService = adicionaisItemComandaService;
+            _logger = logger;
         }
 
         public async Task<(bool Sucesso, string Mensagem)> ProcessarProducaoAsync(string produtoId, double quantidadeProduzida, string ResponsavelId)
@@ -182,15 +186,8 @@ namespace JT_Food.Shared.BusinessLogic
                 catch (Exception ex)
                 {
                     // Compensação: reverte lotes que já haviam sido alterados antes da falha
-                    foreach (var loteRevert in lotesSalvos)
-                    {
-                        if (snapshotsOriginais.TryGetValue(loteRevert.Id, out var snap))
-                        {
-                            loteRevert.QuantidadeDisponivel = snap.QtdAnterior;
-                            loteRevert.Status = snap.StatusAnterior ?? "Ativo";
-                            try { await _loteInsumoService.SaveAsync(loteRevert); } catch { }
-                        }
-                    }
+                    await ReverterLotesAsync(lotesSalvos, snapshotsOriginais);
+                    _logger?.LogError(ex, "Erro transacional ao registrar produção do produto {ProdutoId}.", produtoId);
                     return (false, $"Erro transacional ao registrar produção (estoque revertido): {ex.Message}");
                 }
             }
@@ -215,6 +212,7 @@ namespace JT_Food.Shared.BusinessLogic
                 decimal custoTotalAdicionais = 0m;
                 var memoriasCalculo = new List<MMemoriaCalculo>();
                 var lotesAtualizados = new List<MLoteInsumo>();
+                var snapshotsOriginais = new Dictionary<int, (double QtdAnterior, string? StatusAnterior)>();
 
                 var todasReceitas = (await _receitaService.GetAll() ?? Enumerable.Empty<MReceita>()).ToList();
                 var todosLotes = (await _loteInsumoService.GetAll() ?? Enumerable.Empty<MLoteInsumo>()).ToList();
@@ -267,6 +265,11 @@ namespace JT_Food.Shared.BusinessLogic
                         {
                             if (quantidadeFaltante <= 0) break;
 
+                            if (!snapshotsOriginais.ContainsKey(lote.Id))
+                            {
+                                snapshotsOriginais[lote.Id] = (lote.QuantidadeDisponivel, lote.Status);
+                            }
+
                             double qtyConsumo = Math.Min(lote.QuantidadeDisponivel, quantidadeFaltante);
 
                             lote.QuantidadeDisponivel = Math.Round(lote.QuantidadeDisponivel - qtyConsumo, 6);
@@ -304,22 +307,59 @@ namespace JT_Food.Shared.BusinessLogic
                     }
                 }
 
-                foreach (var lote in lotesAtualizados)
+                var lotesSalvos = new List<MLoteInsumo>();
+                try
                 {
-                    await _loteInsumoService.SaveAsync(lote);
-                }
+                    foreach (var lote in lotesAtualizados)
+                    {
+                        int idSalvo = await _loteInsumoService.SaveAsync(lote);
+                        if (idSalvo <= 0)
+                        {
+                            throw new InvalidOperationException($"Não foi possível atualizar o saldo do lote #{lote.Id}.");
+                        }
+                        lotesSalvos.Add(lote);
+                    }
 
-                foreach (var mem in memoriasCalculo)
+                    foreach (var mem in memoriasCalculo)
+                    {
+                        mem.ReferenciaId = "Adicional-" + itemComandaId;
+                        await _memoriaCalculoService.SaveAsync(mem);
+                    }
+
+                    return (true, "Adicionais baixados com sucesso.", (double)Math.Round(custoTotalAdicionais, 2));
+                }
+                catch (Exception ex)
                 {
-                    mem.ReferenciaId = "Adicional-" + itemComandaId;
-                    await _memoriaCalculoService.SaveAsync(mem);
+                    await ReverterLotesAsync(lotesSalvos, snapshotsOriginais);
+                    _logger?.LogError(ex, "Erro transacional ao baixar adicionais do item {ItemComandaId}.", itemComandaId);
+                    return (false, $"Erro transacional ao baixar adicionais (estoque revertido): {ex.Message}", 0);
                 }
-
-                return (true, "Adicionais baixados com sucesso.", (double)Math.Round(custoTotalAdicionais, 2));
             }
             finally
             {
                 _fifoLock.Release();
+            }
+        }
+
+        private async Task ReverterLotesAsync(
+            IEnumerable<MLoteInsumo> lotesSalvos,
+            IReadOnlyDictionary<int, (double QtdAnterior, string? StatusAnterior)> snapshotsOriginais)
+        {
+            foreach (var loteRevert in lotesSalvos)
+            {
+                if (snapshotsOriginais.TryGetValue(loteRevert.Id, out var snap))
+                {
+                    loteRevert.QuantidadeDisponivel = snap.QtdAnterior;
+                    loteRevert.Status = snap.StatusAnterior ?? "Ativo";
+                    try
+                    {
+                        await _loteInsumoService.SaveAsync(loteRevert);
+                    }
+                    catch (Exception exRevert)
+                    {
+                        _logger?.LogError(exRevert, "Falha ao reverter lote {LoteId} durante compensação.", loteRevert.Id);
+                    }
+                }
             }
         }
     }

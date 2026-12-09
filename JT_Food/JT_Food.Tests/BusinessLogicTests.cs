@@ -86,8 +86,9 @@ namespace JT_Food.Tests
 
         private sealed class InMemoryAdicionaisService : AdicionaisItemComandaService
         {
+            public List<MAdicionaisItemComanda> Items { get; } = new();
             public override Task<List<MAdicionaisItemComanda>> GetAll() =>
-                Task.FromResult(new List<MAdicionaisItemComanda>());
+                Task.FromResult(new List<MAdicionaisItemComanda>(Items));
         }
 
         [Fact]
@@ -201,6 +202,64 @@ namespace JT_Food.Tests
 
             Assert.False(sucesso);
             // O lote 1 deve ter sido revertido ao saldo original (0.3 e Ativo)
+            Assert.Equal(0.3, loteService.Items[0].QuantidadeDisponivel);
+            Assert.Equal("Ativo", loteService.Items[0].Status);
+        }
+
+        [Fact]
+        public async Task ProducaoLogic_ProcessarAdicionais_ReverteLotes_QuandoOcorreFalhaNaPersistencia()
+        {
+            var prodService = new InMemoryProdutoService();
+            prodService.Seed(new MProduto { Id = 20, Nome = "Bacon Extra", PossuiReceita = true, Preco = 6.00m });
+
+            var recService = new InMemoryReceitaService();
+            recService.Items.Add(new MReceita { Id = 1, ProdutoId = "20", InsumoId = "60", Quantidade = 0.5, UnidadeMedida = "kg" });
+
+            var loteService = new InMemoryLoteInsumoService
+            {
+                FailOnLoteId = true,
+                LoteIdToFail = 2
+            };
+            loteService.Items.Add(new MLoteInsumo
+            {
+                Id = 1,
+                InsumoId = "60",
+                QuantidadeDisponivel = 0.3,
+                CustoUnitario = 20.00,
+                DataEntrada = DateTime.UtcNow.AddDays(-5),
+                Status = "Ativo"
+            });
+            loteService.Items.Add(new MLoteInsumo
+            {
+                Id = 2,
+                InsumoId = "60",
+                QuantidadeDisponivel = 0.5,
+                CustoUnitario = 25.00,
+                DataEntrada = DateTime.UtcNow.AddDays(-1),
+                Status = "Ativo"
+            });
+
+            var adicionaisService = new InMemoryAdicionaisService();
+            adicionaisService.Items.Add(new MAdicionaisItemComanda
+            {
+                Id = 1,
+                ItemComandaId = "99",
+                ProdutoId = "20",
+                NomeProduto = "Bacon Extra",
+                Quantidade = 1
+            });
+
+            var logic = new ProducaoLogic(
+                prodService,
+                recService,
+                loteService,
+                new InMemoryProducaoService(),
+                new InMemoryMemoriaCalculoService(),
+                adicionaisService);
+
+            var (sucesso, _, _) = await logic.ProcessarAdicionaisItemAsync("99", "1");
+
+            Assert.False(sucesso);
             Assert.Equal(0.3, loteService.Items[0].QuantidadeDisponivel);
             Assert.Equal("Ativo", loteService.Items[0].Status);
         }

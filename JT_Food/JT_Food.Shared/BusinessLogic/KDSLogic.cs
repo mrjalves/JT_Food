@@ -3,7 +3,9 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using JT_Classes.Restaurante;
+using JT_Food.Shared.Services.Interfaces;
 using JT_Servicos.Restaurante;
+using Microsoft.Extensions.Logging;
 
 namespace JT_Food.Shared.BusinessLogic
 {
@@ -11,6 +13,8 @@ namespace JT_Food.Shared.BusinessLogic
     {
         private readonly ItemComandaService _itemComandaService;
         private readonly ProducaoLogic _producaoLogic;
+        private readonly IAuthPerfilService? _authPerfilService;
+        private readonly ILogger<KDSLogic>? _logger;
 
         public event Action? OnKdsAtualizado;
 
@@ -18,10 +22,14 @@ namespace JT_Food.Shared.BusinessLogic
 
         public KDSLogic(
             ItemComandaService itemComandaService,
-            ProducaoLogic producaoLogic)
+            ProducaoLogic producaoLogic,
+            IAuthPerfilService? authPerfilService = null,
+            ILogger<KDSLogic>? logger = null)
         {
             _itemComandaService = itemComandaService;
             _producaoLogic = producaoLogic;
+            _authPerfilService = authPerfilService;
+            _logger = logger;
         }
 
         public async Task<List<MItemComanda>> ObterItensAtivosKDSAsync(string setorFiltro = "Todos")
@@ -31,8 +39,9 @@ namespace JT_Food.Shared.BusinessLogic
             {
                 todosItens = await _itemComandaService.GetAll() ?? new List<MItemComanda>();
             }
-            catch
+            catch (Exception ex)
             {
+                _logger?.LogWarning(ex, "Falha ao carregar itens do KDS.");
                 todosItens = new List<MItemComanda>();
             }
 
@@ -92,13 +101,21 @@ namespace JT_Food.Shared.BusinessLogic
 
             if (novoStatus == "Saída para Entrega" && item.Status == "Em Produção")
             {
-                var prodResult = await _producaoLogic.ProcessarProducaoAsync(item.ProdutoId, item.Quantidade, "1");
+                var responsavelId = _authPerfilService != null
+                    ? (await _authPerfilService.ObterUsuarioLogadoAsync()).Id
+                    : "1";
+                if (string.IsNullOrWhiteSpace(responsavelId) || responsavelId == "0")
+                {
+                    responsavelId = "1";
+                }
+
+                var prodResult = await _producaoLogic.ProcessarProducaoAsync(item.ProdutoId, item.Quantidade, responsavelId);
                 if (!prodResult.Sucesso)
                 {
                     return (false, $"Erro na produção: {prodResult.Mensagem}", item.Status);
                 }
 
-                var adicResult = await _producaoLogic.ProcessarAdicionaisItemAsync(item.Id.ToString(), "1");
+                var adicResult = await _producaoLogic.ProcessarAdicionaisItemAsync(item.Id.ToString(), responsavelId);
                 if (!adicResult.Sucesso)
                 {
                     return (false, $"Erro na baixa de adicionais: {adicResult.Mensagem}", item.Status);
