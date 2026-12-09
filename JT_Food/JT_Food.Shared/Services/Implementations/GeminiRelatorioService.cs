@@ -306,7 +306,7 @@ namespace JT_Food.Shared.Services.Implementations
                 {
                     try
                     {
-                        string endpoint = $"https://generativelanguage.googleapis.com/v1beta/models/{Uri.EscapeDataString(modelo)}:generateContent?key={Uri.EscapeDataString(apiKey.Trim())}";
+                        string endpoint = $"https://generativelanguage.googleapis.com/v1beta/models/{Uri.EscapeDataString(modelo)}:generateContent";
                         var client = ObterHttpClientLimpo();
                         using var req = new HttpRequestMessage(HttpMethod.Post, endpoint)
                         {

@@ -242,14 +242,19 @@ namespace JT_Food.Tests
             var storage = new FakeSecureStorage();
             var auth = new AuthPerfilService(storage);
 
-            // Inicia como Gerente por padrão
-            Assert.Equal(PerfilAcesso.Gerente, auth.ObterPerfilAtual());
+            // Inicia com menor privilégio (Garçom, não Gerente) até autenticar
+            Assert.Equal(PerfilAcesso.Garcom, auth.ObterPerfilAtual());
+            Assert.False(auth.IsGerente());
 
             // Login com PIN válido do Gerente
             var ok = await auth.LoginPorPinAsync("1234");
             Assert.True(ok.Sucesso);
             Assert.True(auth.IsGerente());
             Assert.Empty(ok.Usuario!.PinRapido); // Nunca expõe o PIN nem o hash na sessão
+
+            // Login por email/senha sem provedor de identidade não deve aceitar senha fixa
+            var credencial = await auth.LoginCredenciaisAsync("gerente@jtfood.com", "123456");
+            Assert.False(credencial.Sucesso);
 
             // Tentativa de adulterar o JSON no localStorage deve ser rejeitada pela assinatura HMAC
             await storage.SetTokenAsync("JT_FOOD_AUTH_OPERADOR", "{\"Payload\":\"{\\\"Id\\\":\\\"99\\\",\\\"Perfil\\\":0}\",\"Assinatura\":\"invalida\"}");

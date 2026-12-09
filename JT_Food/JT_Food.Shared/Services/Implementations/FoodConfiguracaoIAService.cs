@@ -140,10 +140,10 @@ namespace JT_Food.Shared.Services.Implementations
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"[FoodConfiguracaoIAService] Aviso ao persistir via API/banco: {ex.Message}. Mantendo local.");
+                Console.WriteLine($"[FoodConfiguracaoIAService] Erro ao persistir via API/banco: {ex.Message}");
             }
 
-            return entity.Id > 0 ? entity.Id : 1;
+            return 0;
         }
 
         public new async Task<List<string>> ListarModelosDisponiveisAsync(string? overrideApiKey = null)

@@ -6,10 +6,37 @@ using JT_Classes.Restaurante;
 using JT_Food.Shared;
 using JT_Food.Web.Components;
 using JT_UserInterface.Shared;
+using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Mvc;
 
 var builder = WebApplication.CreateBuilder(args);
+
+builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
+    .AddCookie(options =>
+    {
+        options.Events.OnRedirectToLogin = ctx =>
+        {
+            if (ctx.Request.Path.StartsWithSegments("/api"))
+            {
+                ctx.Response.StatusCode = StatusCodes.Status401Unauthorized;
+                return Task.CompletedTask;
+            }
+            ctx.Response.Redirect(ctx.RedirectUri);
+            return Task.CompletedTask;
+        };
+        options.Events.OnRedirectToAccessDenied = ctx =>
+        {
+            if (ctx.Request.Path.StartsWithSegments("/api"))
+            {
+                ctx.Response.StatusCode = StatusCodes.Status403Forbidden;
+                return Task.CompletedTask;
+            }
+            ctx.Response.Redirect(ctx.RedirectUri);
+            return Task.CompletedTask;
+        };
+    });
+builder.Services.AddAuthorization();
 
 builder.Services.AddRazorComponents()
     .AddInteractiveServerComponents()
@@ -157,6 +184,8 @@ app.Use(async (context, next) =>
 });
 
 app.UseRouting();
+app.UseAuthentication();
+app.UseAuthorization();
 app.UseAntiforgery();
 app.MapStaticAssets();
 
@@ -196,12 +225,19 @@ static async Task<string?> ResolverGeminiKeyAsync(HttpContext ctx, IConfiguratio
             }
         }
     }
-    catch { }
+    catch (Exception ex)
+    {
+        ctx.RequestServices.GetService<ILoggerFactory>()
+            ?.CreateLogger("GeminiKeyResolver")
+            .LogWarning(ex, "Falha ao resolver chave Gemini via ConfiguracaoIAService.");
+    }
 
     return null;
 }
 
-app.MapGet("/api/gemini/models", async (HttpContext context, IConfiguration config, IHttpClientFactory factory) =>
+var apiGemini = app.MapGroup("/api/gemini").RequireAuthorization();
+
+apiGemini.MapGet("/models", async (HttpContext context, IConfiguration config, IHttpClientFactory factory, ILogger<Program> logger) =>
 {
     var apiKey = await ResolverGeminiKeyAsync(context, config);
     if (string.IsNullOrWhiteSpace(apiKey))
@@ -212,7 +248,7 @@ app.MapGet("/api/gemini/models", async (HttpContext context, IConfiguration conf
     try
     {
         var client = factory.CreateClient("GeminiCleanClient");
-        using var req = new HttpRequestMessage(HttpMethod.Get, $"https://generativelanguage.googleapis.com/v1beta/models?key={Uri.EscapeDataString(apiKey)}");
+        using var req = new HttpRequestMessage(HttpMethod.Get, "https://generativelanguage.googleapis.com/v1beta/models");
         req.Headers.TryAddWithoutValidation("x-goog-api-key", apiKey);
         var response = await client.SendAsync(req, context.RequestAborted);
         var content = await response.Content.ReadAsStringAsync(context.RequestAborted);
@@ -220,11 +256,14 @@ app.MapGet("/api/gemini/models", async (HttpContext context, IConfiguration conf
     }
     catch (Exception ex)
     {
-        return Results.Problem(detail: ex.Message, statusCode: 500);
+        logger.LogError(ex, "Erro ao consultar modelos da API Gemini.");
+        return Results.Problem(
+            detail: app.Environment.IsDevelopment() ? ex.Message : "Erro interno ao consultar modelos de IA.",
+            statusCode: 500);
     }
 });
 
-app.MapPost("/api/gemini/generate", async (string? model, HttpContext context, IConfiguration config, IHttpClientFactory factory) =>
+apiGemini.MapPost("/generate", async (string? model, HttpContext context, IConfiguration config, IHttpClientFactory factory, ILogger<Program> logger) =>
 {
     var apiKey = await ResolverGeminiKeyAsync(context, config);
     if (string.IsNullOrWhiteSpace(apiKey))
@@ -239,7 +278,7 @@ app.MapPost("/api/gemini/generate", async (string? model, HttpContext context, I
         using var reader = new StreamReader(context.Request.Body);
         var body = await reader.ReadToEndAsync(context.RequestAborted);
 
-        string url = $"https://generativelanguage.googleapis.com/v1beta/models/{Uri.EscapeDataString(modelo)}:generateContent?key={Uri.EscapeDataString(apiKey)}";
+        string url = $"https://generativelanguage.googleapis.com/v1beta/models/{Uri.EscapeDataString(modelo)}:generateContent";
         using var req = new HttpRequestMessage(HttpMethod.Post, url)
         {
             Content = new StringContent(body, System.Text.Encoding.UTF8, "application/json")
@@ -252,12 +291,15 @@ app.MapPost("/api/gemini/generate", async (string? model, HttpContext context, I
     }
     catch (Exception ex)
     {
-        return Results.Problem(detail: ex.Message, statusCode: 500);
+        logger.LogError(ex, "Erro ao gerar conteúdo na API Gemini.");
+        return Results.Problem(
+            detail: app.Environment.IsDevelopment() ? ex.Message : "Erro interno ao processar geração de IA.",
+            statusCode: 500);
     }
 });
 
 // Endpoints transacionais de retaguarda para execução segura no servidor
-var apiOperacoes = app.MapGroup("/api/operacoes");
+var apiOperacoes = app.MapGroup("/api/operacoes").RequireAuthorization();
 
 apiOperacoes.MapPost("/producao/processar", async (
     ProducaoRequest req,
@@ -292,33 +334,37 @@ apiOperacoes.MapPost("/kds/avancar/{itemId:int}", async (
 });
 
 // Food Config endpoints
-app.MapGet("/api/configuracoes-food", async (JT_Servicos.Restaurante.MFoodConfiguracaoService svc) => Results.Ok(await svc.GetAll()));
-app.MapGet("/api/configuracoes-food/ativa", async (JT_Servicos.Restaurante.MFoodConfiguracaoService svc) => Results.Ok(await svc.GetAtivaAsync()));
-app.MapGet("/api/configuracoes-food/{id:int}", async (int id, JT_Servicos.Restaurante.MFoodConfiguracaoService svc) => await svc.GetById(id) is { } e ? Results.Ok(e) : Results.NotFound());
-app.MapPost("/api/configuracoes-food", async ([FromBody] MFoodConfiguracao entity, JT_Servicos.Restaurante.MFoodConfiguracaoService svc) => await svc.Save(entity) ? Results.Ok(entity) : Results.BadRequest());
-app.MapPost("/api/configuracoes-food/ativa", async ([FromBody] MFoodConfiguracao entity, JT_Servicos.Restaurante.MFoodConfiguracaoService svc) => await svc.Save(entity) ? Results.Ok(entity) : Results.BadRequest());
-app.MapPut("/api/configuracoes-food/{id:int}", async (int id, [FromBody] MFoodConfiguracao entity, JT_Servicos.Restaurante.MFoodConfiguracaoService svc) => await svc.Save(entity) ? Results.Ok(entity) : Results.BadRequest());
+var apiConfigFood = app.MapGroup("/api/configuracoes-food").RequireAuthorization();
+apiConfigFood.MapGet("", async (JT_Servicos.Restaurante.MFoodConfiguracaoService svc) => Results.Ok(await svc.GetAll()));
+apiConfigFood.MapGet("/ativa", async (JT_Servicos.Restaurante.MFoodConfiguracaoService svc) => Results.Ok(await svc.GetAtivaAsync()));
+apiConfigFood.MapGet("/{id:int}", async (int id, JT_Servicos.Restaurante.MFoodConfiguracaoService svc) => await svc.GetById(id) is { } e ? Results.Ok(e) : Results.NotFound());
+apiConfigFood.MapPost("", async ([FromBody] MFoodConfiguracao entity, JT_Servicos.Restaurante.MFoodConfiguracaoService svc) => await svc.Save(entity) ? Results.Ok(entity) : Results.BadRequest());
+apiConfigFood.MapPost("/ativa", async ([FromBody] MFoodConfiguracao entity, JT_Servicos.Restaurante.MFoodConfiguracaoService svc) => await svc.Save(entity) ? Results.Ok(entity) : Results.BadRequest());
+apiConfigFood.MapPut("/{id:int}", async (int id, [FromBody] MFoodConfiguracao entity, JT_Servicos.Restaurante.MFoodConfiguracaoService svc) => await svc.Save(entity) ? Results.Ok(entity) : Results.BadRequest());
 
 // Config Geral endpoints
-app.MapGet("/api/configuracoes", async (JT_Servicos.Comum.ConfiguracaoService svc) => Results.Ok(await svc.GetAll()));
-app.MapGet("/api/configuracoes/{id:int}", async (int id, JT_Servicos.Comum.ConfiguracaoService svc) => await svc.GetById(id) is { } e ? Results.Ok(e) : Results.NotFound());
-app.MapGet("/api/configuracoes/usuario/{usuarioId:int}", async (int usuarioId, JT_Servicos.Comum.ConfiguracaoService svc) => await svc.GetByUsuarioIdAsync(usuarioId) is { } e ? Results.Ok(e) : Results.NotFound());
-app.MapPost("/api/configuracoes", async ([FromBody] Configuracao entity, JT_Servicos.Comum.ConfiguracaoService svc) => await svc.Save(entity) ? Results.Ok(entity) : Results.BadRequest());
-app.MapPut("/api/configuracoes/{id:int}", async (int id, [FromBody] Configuracao entity, JT_Servicos.Comum.ConfiguracaoService svc) => await svc.Save(entity) ? Results.Ok(entity) : Results.BadRequest());
+var apiConfigGeral = app.MapGroup("/api/configuracoes").RequireAuthorization();
+apiConfigGeral.MapGet("", async (JT_Servicos.Comum.ConfiguracaoService svc) => Results.Ok(await svc.GetAll()));
+apiConfigGeral.MapGet("/{id:int}", async (int id, JT_Servicos.Comum.ConfiguracaoService svc) => await svc.GetById(id) is { } e ? Results.Ok(e) : Results.NotFound());
+apiConfigGeral.MapGet("/usuario/{usuarioId:int}", async (int usuarioId, JT_Servicos.Comum.ConfiguracaoService svc) => await svc.GetByUsuarioIdAsync(usuarioId) is { } e ? Results.Ok(e) : Results.NotFound());
+apiConfigGeral.MapPost("", async ([FromBody] Configuracao entity, JT_Servicos.Comum.ConfiguracaoService svc) => await svc.Save(entity) ? Results.Ok(entity) : Results.BadRequest());
+apiConfigGeral.MapPut("/{id:int}", async (int id, [FromBody] Configuracao entity, JT_Servicos.Comum.ConfiguracaoService svc) => await svc.Save(entity) ? Results.Ok(entity) : Results.BadRequest());
 
 // IA Config endpoints
-app.MapGet("/api/configuracoes-ia", async (JT_Servicos.IA.ConfiguracaoIAService svc) => Results.Ok(await svc.GetAll()));
-app.MapGet("/api/configuracoes-ia/modelos", async ([FromQuery] string? apiKey, JT_Servicos.IA.ConfiguracaoIAService svc) => Results.Ok(await svc.ListarModelosDisponiveisAsync(apiKey)));
-app.MapGet("/api/configuracoes-ia/{id:int}", async (int id, JT_Servicos.IA.ConfiguracaoIAService svc) => await svc.GetById(id) is { } e ? Results.Ok(e) : Results.NotFound());
-app.MapPost("/api/configuracoes-ia", async ([FromBody] ConfiguracaoIA entity, JT_Servicos.IA.ConfiguracaoIAService svc) => await svc.Save(entity) ? Results.Ok(entity) : Results.BadRequest());
-app.MapPut("/api/configuracoes-ia/{id:int}", async (int id, [FromBody] ConfiguracaoIA entity, JT_Servicos.IA.ConfiguracaoIAService svc) => await svc.Save(entity) ? Results.Ok(entity) : Results.BadRequest());
+var apiConfigIa = app.MapGroup("/api/configuracoes-ia").RequireAuthorization();
+apiConfigIa.MapGet("", async (JT_Servicos.IA.ConfiguracaoIAService svc) => Results.Ok(await svc.GetAll()));
+apiConfigIa.MapGet("/modelos", async ([FromQuery] string? apiKey, JT_Servicos.IA.ConfiguracaoIAService svc) => Results.Ok(await svc.ListarModelosDisponiveisAsync(apiKey)));
+apiConfigIa.MapGet("/{id:int}", async (int id, JT_Servicos.IA.ConfiguracaoIAService svc) => await svc.GetById(id) is { } e ? Results.Ok(e) : Results.NotFound());
+apiConfigIa.MapPost("", async ([FromBody] ConfiguracaoIA entity, JT_Servicos.IA.ConfiguracaoIAService svc) => await svc.Save(entity) ? Results.Ok(entity) : Results.BadRequest());
+apiConfigIa.MapPut("/{id:int}", async (int id, [FromBody] ConfiguracaoIA entity, JT_Servicos.IA.ConfiguracaoIAService svc) => await svc.Save(entity) ? Results.Ok(entity) : Results.BadRequest());
 
 // Hotkeys Config endpoints
-app.MapGet("/api/configuracoes-hotkeys", async (JT_Servicos.Comum.ConfiguracaoHotkeysService svc) => Results.Ok(await svc.GetAll()));
-app.MapGet("/api/configuracoes-hotkeys/ativa", async (JT_Servicos.Comum.ConfiguracaoHotkeysService svc) => Results.Ok(await svc.GetAtivaAsync()));
-app.MapGet("/api/configuracoes-hotkeys/{id:int}", async (int id, JT_Servicos.Comum.ConfiguracaoHotkeysService svc) => await svc.GetById(id) is { } e ? Results.Ok(e) : Results.NotFound());
-app.MapPost("/api/configuracoes-hotkeys", async ([FromBody] ConfiguracaoHotkeys entity, JT_Servicos.Comum.ConfiguracaoHotkeysService svc) => await svc.Save(entity) ? Results.Ok(entity) : Results.BadRequest());
-app.MapPut("/api/configuracoes-hotkeys/{id:int}", async (int id, [FromBody] ConfiguracaoHotkeys entity, JT_Servicos.Comum.ConfiguracaoHotkeysService svc) => await svc.Save(entity) ? Results.Ok(entity) : Results.BadRequest());
+var apiConfigHotkeys = app.MapGroup("/api/configuracoes-hotkeys").RequireAuthorization();
+apiConfigHotkeys.MapGet("", async (JT_Servicos.Comum.ConfiguracaoHotkeysService svc) => Results.Ok(await svc.GetAll()));
+apiConfigHotkeys.MapGet("/ativa", async (JT_Servicos.Comum.ConfiguracaoHotkeysService svc) => Results.Ok(await svc.GetAtivaAsync()));
+apiConfigHotkeys.MapGet("/{id:int}", async (int id, JT_Servicos.Comum.ConfiguracaoHotkeysService svc) => await svc.GetById(id) is { } e ? Results.Ok(e) : Results.NotFound());
+apiConfigHotkeys.MapPost("", async ([FromBody] ConfiguracaoHotkeys entity, JT_Servicos.Comum.ConfiguracaoHotkeysService svc) => await svc.Save(entity) ? Results.Ok(entity) : Results.BadRequest());
+apiConfigHotkeys.MapPut("/{id:int}", async (int id, [FromBody] ConfiguracaoHotkeys entity, JT_Servicos.Comum.ConfiguracaoHotkeysService svc) => await svc.Save(entity) ? Results.Ok(entity) : Results.BadRequest());
 
 app.MapRazorComponents<App>()
     .AddInteractiveServerRenderMode()

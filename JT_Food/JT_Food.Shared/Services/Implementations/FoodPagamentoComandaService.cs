@@ -13,8 +13,7 @@ namespace JT_Food.Shared.Services.Implementations
     public class FoodPagamentoComandaService : JT_Servicos.Restaurante.PagamentoComandaService
     {
         private readonly HttpClient _client;
-        private static readonly ConcurrentDictionary<int, MPagamentoComanda> _cachePagamentos = new();
-        private static int _nextPagamentoId = 5000;
+        private readonly ConcurrentDictionary<int, MPagamentoComanda> _cachePagamentos = new();
 
         public FoodPagamentoComandaService(HttpClient? httpClient = null) : base(httpClient)
         {
@@ -127,15 +126,6 @@ namespace JT_Food.Shared.Services.Implementations
                 catch { }
             }
 
-            // Mesclar dados do cache local
-            foreach (var kv in _cachePagamentos)
-            {
-                if (!resultado.ContainsKey(kv.Key))
-                {
-                    resultado[kv.Key] = kv.Value;
-                }
-            }
-
             return resultado.Values.OrderByDescending(p => p.Id).ToList();
         }
 
@@ -178,12 +168,6 @@ namespace JT_Food.Shared.Services.Implementations
         public override async Task<int> SaveAsync(MPagamentoComanda entity)
         {
             bool isNew = entity.Id <= 0;
-            if (isNew)
-            {
-                entity.Id = System.Threading.Interlocked.Increment(ref _nextPagamentoId);
-            }
-
-            _cachePagamentos[entity.Id] = entity;
 
             if (IsApiMode)
             {
@@ -195,75 +179,84 @@ namespace JT_Food.Shared.Services.Implementations
                         var response = await _client.PostAsJsonAsync(url, entity);
                         if (response.IsSuccessStatusCode)
                         {
-                            try
+                            var created = await response.Content.ReadFromJsonAsync<MPagamentoComanda>();
+                            if (created != null && created.Id > 0)
                             {
-                                var created = await response.Content.ReadFromJsonAsync<MPagamentoComanda>();
-                                if (created != null && created.Id > 0)
-                                {
-                                    if (created.Id != entity.Id)
-                                    {
-                                        _cachePagamentos.TryRemove(entity.Id, out _);
-                                        entity.Id = created.Id;
-                                        _cachePagamentos[entity.Id] = entity;
-                                    }
-                                    return created.Id;
-                                }
+                                entity.Id = created.Id;
+                                _cachePagamentos[entity.Id] = entity;
+                                return created.Id;
                             }
-                            catch { }
-                            return entity.Id;
+                            if (entity.Id > 0)
+                            {
+                                _cachePagamentos[entity.Id] = entity;
+                                return entity.Id;
+                            }
                         }
                     }
                     else
                     {
                         var url = ObterUrlEfetiva($"{GetApiRoute()}/{entity.Id}");
                         var response = await _client.PutAsJsonAsync(url, entity);
-                        if (response.IsSuccessStatusCode) return entity.Id;
+                        if (response.IsSuccessStatusCode)
+                        {
+                            _cachePagamentos[entity.Id] = entity;
+                            return entity.Id;
+                        }
                     }
                 }
                 catch (Exception ex)
                 {
                     Console.WriteLine($"[FoodPagamentoComandaService SaveAsync Exception]: {ex.Message}");
                 }
-            }
-            else
-            {
-                try
-                {
-                    var baseResult = await base.SaveAsync(entity);
-                    if (baseResult > 0)
-                    {
-                        _cachePagamentos[entity.Id] = entity;
-                        return baseResult;
-                    }
-                }
-                catch (Exception ex)
-                {
-                    Console.WriteLine($"[FoodPagamentoComandaService SaveAsync Base Error]: {ex.Message}");
-                }
+                return 0;
             }
 
-            return entity.Id;
+            try
+            {
+                var baseResult = await base.SaveAsync(entity);
+                if (baseResult > 0)
+                {
+                    if (entity.Id <= 0) entity.Id = baseResult;
+                    _cachePagamentos[entity.Id] = entity;
+                    return baseResult;
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[FoodPagamentoComandaService SaveAsync Base Error]: {ex.Message}");
+            }
+
+            return 0;
         }
 
         public override async Task<bool> Delete(int id)
         {
-            _cachePagamentos.TryRemove(id, out _);
-
             if (IsApiMode)
             {
                 try
                 {
                     var url = ObterUrlEfetiva($"{GetApiRoute()}/{id}");
                     var response = await _client.DeleteAsync(url);
-                    return response.IsSuccessStatusCode;
+                    if (response.IsSuccessStatusCode)
+                    {
+                        _cachePagamentos.TryRemove(id, out _);
+                        return true;
+                    }
+                    return false;
                 }
-                catch
+                catch (Exception ex)
                 {
-                    return true;
+                    Console.WriteLine($"[FoodPagamentoComandaService Delete Exception]: {ex.Message}");
+                    return false;
                 }
             }
 
-            return await base.Delete(id);
+            var deleted = await base.Delete(id);
+            if (deleted)
+            {
+                _cachePagamentos.TryRemove(id, out _);
+            }
+            return deleted;
         }
     }
 }

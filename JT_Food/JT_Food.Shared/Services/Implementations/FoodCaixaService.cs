@@ -13,8 +13,7 @@ namespace JT_Food.Shared.Services.Implementations
     public class FoodCaixaService : JT_Servicos.Restaurante.CaixaService
     {
         private readonly HttpClient _client;
-        private static readonly ConcurrentDictionary<int, MCaixa> _cacheCaixas = new();
-        private static int _nextCaixaId = 1000;
+        private readonly ConcurrentDictionary<int, MCaixa> _cacheCaixas = new();
 
         public FoodCaixaService(HttpClient? httpClient = null) : base()
         {
@@ -119,20 +118,6 @@ namespace JT_Food.Shared.Services.Implementations
                 catch { }
             }
 
-            // Mesclar dados do cache local (fallback em memória)
-            foreach (var local in _cacheCaixas.Values)
-            {
-                var index = resultado.FindIndex(c => c.Id == local.Id);
-                if (index >= 0)
-                {
-                    resultado[index] = local;
-                }
-                else
-                {
-                    resultado.Add(local);
-                }
-            }
-
             return resultado;
         }
 
@@ -177,14 +162,7 @@ namespace JT_Food.Shared.Services.Implementations
 
         public override async Task<int> SaveAsync(MCaixa entity)
         {
-            var id = entity.Id;
-            bool isNew = id <= 0;
-
-            if (isNew)
-            {
-                entity.Id = System.Threading.Interlocked.Increment(ref _nextCaixaId);
-            }
-            _cacheCaixas[entity.Id] = entity;
+            bool isNew = entity.Id <= 0;
 
             if (IsApiMode)
             {
@@ -196,22 +174,18 @@ namespace JT_Food.Shared.Services.Implementations
                         var response = await _client.PostAsJsonAsync(url, entity);
                         if (response.IsSuccessStatusCode)
                         {
-                            try
+                            var created = await response.Content.ReadFromJsonAsync<MCaixa>();
+                            if (created != null && created.Id > 0)
                             {
-                                var created = await response.Content.ReadFromJsonAsync<MCaixa>();
-                                if (created != null && created.Id > 0)
-                                {
-                                    if (created.Id != entity.Id)
-                                    {
-                                        _cacheCaixas.TryRemove(entity.Id, out _);
-                                        entity.Id = created.Id;
-                                        _cacheCaixas[entity.Id] = entity;
-                                    }
-                                    return created.Id;
-                                }
+                                entity.Id = created.Id;
+                                _cacheCaixas[entity.Id] = entity;
+                                return created.Id;
                             }
-                            catch { }
-                            return entity.Id;
+                            if (entity.Id > 0)
+                            {
+                                _cacheCaixas[entity.Id] = entity;
+                                return entity.Id;
+                            }
                         }
                     }
                     else
@@ -229,52 +203,62 @@ namespace JT_Food.Shared.Services.Implementations
                 {
                     Console.WriteLine($"[FoodCaixaService SaveAsync Error]: {ex.Message}");
                 }
-            }
-            else
-            {
-                try
-                {
-                    var baseResult = await base.SaveAsync(entity);
-                    if (baseResult > 0)
-                    {
-                        _cacheCaixas[entity.Id] = entity;
-                        return baseResult;
-                    }
-                }
-                catch { }
+                return 0;
             }
 
-            return entity.Id;
+            try
+            {
+                var baseResult = await base.SaveAsync(entity);
+                if (baseResult > 0)
+                {
+                    if (entity.Id <= 0) entity.Id = baseResult;
+                    _cacheCaixas[entity.Id] = entity;
+                    return baseResult;
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[FoodCaixaService SaveAsync Base Error]: {ex.Message}");
+            }
+
+            return 0;
         }
 
         public override async Task<bool> Delete(int id)
         {
-            _cacheCaixas.TryRemove(id, out _);
-
             if (IsApiMode)
             {
                 try
                 {
                     var url = ObterUrlEfetiva($"{GetApiRoute()}/{id}");
                     var response = await _client.DeleteAsync(url);
-                    return response.IsSuccessStatusCode;
+                    if (response.IsSuccessStatusCode)
+                    {
+                        _cacheCaixas.TryRemove(id, out _);
+                        return true;
+                    }
+                    return false;
                 }
                 catch (Exception ex)
                 {
                     Console.WriteLine($"[FoodCaixaService Delete Error]: {ex.Message}");
-                    return true;
+                    return false;
                 }
             }
 
-            return await base.Delete(id);
+            var deleted = await base.Delete(id);
+            if (deleted)
+            {
+                _cacheCaixas.TryRemove(id, out _);
+            }
+            return deleted;
         }
     }
 
     public class FoodMovimentacaoCaixaService : JT_Servicos.Restaurante.MovimentacaoCaixaService
     {
         private readonly HttpClient _client;
-        private static readonly ConcurrentDictionary<int, MMovimentacaoCaixa> _cacheMovimentacoes = new();
-        private static int _nextMovId = 2000;
+        private readonly ConcurrentDictionary<int, MMovimentacaoCaixa> _cacheMovimentacoes = new();
 
         public FoodMovimentacaoCaixaService(HttpClient? httpClient = null) : base()
         {
@@ -379,20 +363,6 @@ namespace JT_Food.Shared.Services.Implementations
                 catch { }
             }
 
-            // Mesclar dados locais
-            foreach (var local in _cacheMovimentacoes.Values)
-            {
-                var index = resultado.FindIndex(m => m.Id == local.Id);
-                if (index >= 0)
-                {
-                    resultado[index] = local;
-                }
-                else
-                {
-                    resultado.Add(local);
-                }
-            }
-
             return resultado;
         }
 
@@ -437,14 +407,7 @@ namespace JT_Food.Shared.Services.Implementations
 
         public override async Task<int> SaveAsync(MMovimentacaoCaixa entity)
         {
-            var id = entity.Id;
-            bool isNew = id <= 0;
-
-            if (isNew)
-            {
-                entity.Id = System.Threading.Interlocked.Increment(ref _nextMovId);
-            }
-            _cacheMovimentacoes[entity.Id] = entity;
+            bool isNew = entity.Id <= 0;
 
             if (IsApiMode)
             {
@@ -456,22 +419,18 @@ namespace JT_Food.Shared.Services.Implementations
                         var response = await _client.PostAsJsonAsync(url, entity);
                         if (response.IsSuccessStatusCode)
                         {
-                            try
+                            var created = await response.Content.ReadFromJsonAsync<MMovimentacaoCaixa>();
+                            if (created != null && created.Id > 0)
                             {
-                                var created = await response.Content.ReadFromJsonAsync<MMovimentacaoCaixa>();
-                                if (created != null && created.Id > 0)
-                                {
-                                    if (created.Id != entity.Id)
-                                    {
-                                        _cacheMovimentacoes.TryRemove(entity.Id, out _);
-                                        entity.Id = created.Id;
-                                        _cacheMovimentacoes[entity.Id] = entity;
-                                    }
-                                    return created.Id;
-                                }
+                                entity.Id = created.Id;
+                                _cacheMovimentacoes[entity.Id] = entity;
+                                return created.Id;
                             }
-                            catch { }
-                            return entity.Id;
+                            if (entity.Id > 0)
+                            {
+                                _cacheMovimentacoes[entity.Id] = entity;
+                                return entity.Id;
+                            }
                         }
                     }
                     else
@@ -489,44 +448,55 @@ namespace JT_Food.Shared.Services.Implementations
                 {
                     Console.WriteLine($"[FoodMovimentacaoCaixaService SaveAsync Error]: {ex.Message}");
                 }
-            }
-            else
-            {
-                try
-                {
-                    var baseResult = await base.SaveAsync(entity);
-                    if (baseResult > 0)
-                    {
-                        _cacheMovimentacoes[entity.Id] = entity;
-                        return baseResult;
-                    }
-                }
-                catch { }
+                return 0;
             }
 
-            return entity.Id;
+            try
+            {
+                var baseResult = await base.SaveAsync(entity);
+                if (baseResult > 0)
+                {
+                    if (entity.Id <= 0) entity.Id = baseResult;
+                    _cacheMovimentacoes[entity.Id] = entity;
+                    return baseResult;
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[FoodMovimentacaoCaixaService SaveAsync Base Error]: {ex.Message}");
+            }
+
+            return 0;
         }
 
         public override async Task<bool> Delete(int id)
         {
-            _cacheMovimentacoes.TryRemove(id, out _);
-
             if (IsApiMode)
             {
                 try
                 {
                     var url = ObterUrlEfetiva($"{GetApiRoute()}/{id}");
                     var response = await _client.DeleteAsync(url);
-                    return response.IsSuccessStatusCode;
+                    if (response.IsSuccessStatusCode)
+                    {
+                        _cacheMovimentacoes.TryRemove(id, out _);
+                        return true;
+                    }
+                    return false;
                 }
                 catch (Exception ex)
                 {
                     Console.WriteLine($"[FoodMovimentacaoCaixaService Delete Error]: {ex.Message}");
-                    return true;
+                    return false;
                 }
             }
 
-            return await base.Delete(id);
+            var deleted = await base.Delete(id);
+            if (deleted)
+            {
+                _cacheMovimentacoes.TryRemove(id, out _);
+            }
+            return deleted;
         }
     }
 }

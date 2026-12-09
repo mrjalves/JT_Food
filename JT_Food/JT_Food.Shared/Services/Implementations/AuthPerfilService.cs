@@ -10,18 +10,23 @@ using JT_Classes.Acessos;
 using JT_Food.Shared.Domain.Entities;
 using JT_Food.Shared.Domain.Enums;
 using JT_Food.Shared.Services.Interfaces;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging;
 
 namespace JT_Food.Shared.Services.Implementations
 {
     public class AuthPerfilService : IAuthPerfilService
     {
         private readonly ISecureStorageService _storage;
+        private readonly ILogger<AuthPerfilService>? _logger;
+        private readonly byte[] _sessionSigningKey;
         private const string STORAGE_KEY = "JT_FOOD_AUTH_OPERADOR";
         private const int MAX_TENTATIVAS_PIN = 5;
+        private const int PBKDF2_ITERATIONS = 100_000;
         private static readonly TimeSpan TEMPO_BLOQUEIO_PIN = TimeSpan.FromMinutes(3);
 
-        // Chave efêmera de processo para assinar sessões salvas no navegador e impedir adulteração de Perfil no localStorage
-        private static readonly byte[] _sessionSigningKey = RandomNumberGenerator.GetBytes(32);
+        // Chave efêmera de fallback caso Config:Auth:SessionSigningKey não esteja configurada
+        private static readonly byte[] _fallbackSigningKey = RandomNumberGenerator.GetBytes(32);
 
         private static readonly ConcurrentDictionary<string, (int Tentativas, DateTime? BloqueadoAte)> _controleTentativas = new();
 
@@ -60,21 +65,43 @@ namespace JT_Food.Shared.Services.Implementations
             }
         };
 
-        public AuthPerfilService(ISecureStorageService storage)
+        public AuthPerfilService(
+            ISecureStorageService storage,
+            IConfiguration? configuration = null,
+            ILogger<AuthPerfilService>? logger = null)
         {
             _storage = storage;
-            // Padrão inicial: Gerente (para navegação completa do menu lateral)
-            _usuarioAtual = ClonarSemSegredo(_usuariosPreConfigurados.First());
+            _logger = logger;
+
+            var configuredKey = configuration?["Config:Auth:SessionSigningKey"];
+            _sessionSigningKey = !string.IsNullOrWhiteSpace(configuredKey)
+                ? SHA256.HashData(Encoding.UTF8.GetBytes(configuredKey))
+                : _fallbackSigningKey;
+
+            // Princípio do menor privilégio: inicia sem privilégio administrativo até autenticar
+            _usuarioAtual = new UsuarioOperador
+            {
+                Id = "0",
+                Nome = "Operador Não Autenticado",
+                Perfil = PerfilAcesso.Garcom,
+                Ativo = false,
+                PinRapido = string.Empty
+            };
         }
 
         private static string HashSecret(string secret, string salt)
         {
-            var bytes = Encoding.UTF8.GetBytes($"JT_FOOD_SALT_{salt}:{secret}");
-            var hash = SHA256.HashData(bytes);
+            var saltBytes = Encoding.UTF8.GetBytes($"JT_FOOD_SALT_{salt}");
+            var hash = Rfc2898DeriveBytes.Pbkdf2(
+                Encoding.UTF8.GetBytes(secret),
+                saltBytes,
+                PBKDF2_ITERATIONS,
+                HashAlgorithmName.SHA256,
+                32);
             return Convert.ToHexString(hash);
         }
 
-        private static string ComputeSignature(string payloadJson)
+        private string ComputeSignature(string payloadJson)
         {
             using var hmac = new HMACSHA256(_sessionSigningKey);
             var sig = hmac.ComputeHash(Encoding.UTF8.GetBytes(payloadJson));
@@ -116,9 +143,9 @@ namespace JT_Food.Shared.Services.Implementations
                     }
                 }
             }
-            catch
+            catch (Exception ex)
             {
-                // Fallback silencioso
+                _logger?.LogWarning(ex, "Falha ao ler ou validar sessão armazenada.");
             }
 
             return _usuarioAtual;
@@ -161,43 +188,17 @@ namespace JT_Food.Shared.Services.Implementations
             return (true, $"Bem-vindo, {user.Nome} ({user.Perfil})!", _usuarioAtual);
         }
 
-        public async Task<(bool Sucesso, string Mensagem, UsuarioOperador? Usuario)> LoginCredenciaisAsync(string email, string senha)
+        public Task<(bool Sucesso, string Mensagem, UsuarioOperador? Usuario)> LoginCredenciaisAsync(string email, string senha)
         {
             if (string.IsNullOrWhiteSpace(email) || string.IsNullOrWhiteSpace(senha))
             {
-                return (false, "Informe email e senha.", null);
+                return Task.FromResult<(bool, string, UsuarioOperador?)>((false, "Informe email e senha.", null));
             }
 
-            string chaveRateLimit = $"EMAIL_{email.Trim().ToLowerInvariant()}";
-            if (_controleTentativas.TryGetValue(chaveRateLimit, out var estado) &&
-                estado.BloqueadoAte.HasValue &&
-                estado.BloqueadoAte.Value > DateTime.UtcNow)
-            {
-                var segundosRestantes = Math.Max(1, (int)(estado.BloqueadoAte.Value - DateTime.UtcNow).TotalSeconds);
-                return (false, $"Conta temporariamente bloqueada por excesso de tentativas. Aguarde {segundosRestantes}s.", null);
-            }
-
-            var user = _usuariosPreConfigurados.FirstOrDefault(u =>
-                u.Ativo && string.Equals(u.Email, email.Trim(), StringComparison.OrdinalIgnoreCase));
-
-            string senhaEsperadaHash = HashSecret("123456", user?.Id ?? "0");
-            string senhaInformadaHash = HashSecret(senha, user?.Id ?? "0");
-
-            if (user == null || !CryptographicOperations.FixedTimeEquals(
-                Encoding.UTF8.GetBytes(senhaEsperadaHash),
-                Encoding.UTF8.GetBytes(senhaInformadaHash)))
-            {
-                RegistrarFalhaTentativa(chaveRateLimit);
-                return (false, "Email ou senha incorretos.", null);
-            }
-
-            _controleTentativas.TryRemove(chaveRateLimit, out _);
-
-            _usuarioAtual = ClonarSemSegredo(user);
-            await SalvarSessaoAsync(_usuarioAtual);
-            OnSessaoAlterada?.Invoke();
-
-            return (true, $"Bem-vindo, {user.Nome}!", _usuarioAtual);
+            // Credenciais por email/senha não devem usar senha fixa local; exigir validação no servidor de identidade.
+            _logger?.LogWarning("Tentativa de login local por email/senha bloqueada para {Email}.", email.Trim());
+            return Task.FromResult<(bool, string, UsuarioOperador?)>(
+                (false, "Autenticação por email e senha deve ser realizada pelo provedor de identidade do servidor.", null));
         }
 
         public async Task SetOperadorLogadoAsync(Usuario usuario, string? senha = null)
@@ -291,9 +292,9 @@ namespace JT_Food.Shared.Services.Implementations
                 var raw = JsonSerializer.Serialize(envelope);
                 await _storage.SetTokenAsync(STORAGE_KEY, raw);
             }
-            catch
+            catch (Exception ex)
             {
-                // Fallback
+                _logger?.LogWarning(ex, "Falha ao persistir sessão assinada no armazenamento seguro.");
             }
         }
     }

@@ -13,8 +13,7 @@ namespace JT_Food.Shared.Services.Implementations
     public class FoodComandaService : JT_Servicos.Restaurante.ComandaService
     {
         private readonly HttpClient _client;
-        private static readonly ConcurrentDictionary<int, Comanda> _cacheComandas = new();
-        private static int _nextComandaId = 500;
+        private readonly ConcurrentDictionary<int, Comanda> _cacheComandas = new();
 
         public FoodComandaService(HttpClient? httpClient = null) : base(httpClient)
         {
@@ -130,12 +129,6 @@ namespace JT_Food.Shared.Services.Implementations
                 }
             }
 
-            // Mesclar dados do cache local (sempre preserva os dados mais recentes em memória)
-            foreach (var kv in _cacheComandas)
-            {
-                resultado[kv.Key] = kv.Value;
-            }
-
             return resultado.Values.OrderByDescending(c => c.DataAbertura).ToList();
         }
 
@@ -189,15 +182,6 @@ namespace JT_Food.Shared.Services.Implementations
         public override async Task<int> SaveAsync(Comanda entity)
         {
             bool isNew = entity.Id <= 0;
-            if (isNew)
-            {
-                // Se o cache já possui registros, garante um id único sequencial
-                int maxId = _cacheComandas.Any() ? _cacheComandas.Keys.Max() : _nextComandaId;
-                if (maxId >= _nextComandaId) _nextComandaId = maxId + 1;
-                entity.Id = System.Threading.Interlocked.Increment(ref _nextComandaId);
-            }
-
-            _cacheComandas[entity.Id] = entity;
 
             if (IsApiMode)
             {
@@ -209,81 +193,91 @@ namespace JT_Food.Shared.Services.Implementations
                         var response = await _client.PostAsJsonAsync(url, entity);
                         if (response.IsSuccessStatusCode)
                         {
-                            try
+                            var created = await response.Content.ReadFromJsonAsync<Comanda>();
+                            if (created != null && created.Id > 0)
                             {
-                                var created = await response.Content.ReadFromJsonAsync<Comanda>();
-                                if (created != null && created.Id > 0)
-                                {
-                                    if (created.Id != entity.Id)
-                                    {
-                                        _cacheComandas.TryRemove(entity.Id, out _);
-                                        entity.Id = created.Id;
-                                        _cacheComandas[entity.Id] = entity;
-                                    }
-                                    return created.Id;
-                                }
+                                entity.Id = created.Id;
+                                _cacheComandas[entity.Id] = entity;
+                                return created.Id;
                             }
-                            catch { }
-                            return entity.Id;
+                            if (entity.Id > 0)
+                            {
+                                _cacheComandas[entity.Id] = entity;
+                                return entity.Id;
+                            }
                         }
                     }
                     else
                     {
                         var url = ObterUrlEfetiva($"{GetApiRoute()}/{entity.Id}");
                         var response = await _client.PutAsJsonAsync(url, entity);
-                        if (response.IsSuccessStatusCode) return entity.Id;
+                        if (response.IsSuccessStatusCode)
+                        {
+                            _cacheComandas[entity.Id] = entity;
+                            return entity.Id;
+                        }
                     }
                 }
                 catch (Exception ex)
                 {
                     Console.WriteLine($"[FoodComandaService SaveAsync Exception]: {ex.Message}");
                 }
-            }
-            else
-            {
-                try
-                {
-                    var baseResult = await base.SaveAsync(entity);
-                    if (baseResult > 0)
-                    {
-                        _cacheComandas[entity.Id] = entity;
-                        return baseResult;
-                    }
-                }
-                catch (Exception ex)
-                {
-                    Console.WriteLine($"[FoodComandaService SaveAsync Base Error]: {ex.Message}");
-                }
+                return 0;
             }
 
-            return entity.Id;
+            try
+            {
+                var baseResult = await base.SaveAsync(entity);
+                if (baseResult > 0)
+                {
+                    if (entity.Id <= 0) entity.Id = baseResult;
+                    _cacheComandas[entity.Id] = entity;
+                    return baseResult;
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[FoodComandaService SaveAsync Base Error]: {ex.Message}");
+            }
+
+            return 0;
         }
 
         public override async Task<bool> Delete(int id)
         {
-            _cacheComandas.TryRemove(id, out _);
-
             if (IsApiMode)
             {
                 try
                 {
                     var url = ObterUrlEfetiva($"{GetApiRoute()}/{id}");
                     var response = await _client.DeleteAsync(url);
-                    return response.IsSuccessStatusCode;
+                    if (response.IsSuccessStatusCode)
+                    {
+                        _cacheComandas.TryRemove(id, out _);
+                        return true;
+                    }
+                    return false;
                 }
-                catch
+                catch (Exception ex)
                 {
-                    return true;
+                    Console.WriteLine($"[FoodComandaService Delete Exception]: {ex.Message}");
+                    return false;
                 }
             }
 
             try
             {
-                return await base.Delete(id);
+                var deleted = await base.Delete(id);
+                if (deleted)
+                {
+                    _cacheComandas.TryRemove(id, out _);
+                }
+                return deleted;
             }
-            catch
+            catch (Exception ex)
             {
-                return true;
+                Console.WriteLine($"[FoodComandaService Delete Base Error]: {ex.Message}");
+                return false;
             }
         }
     }
