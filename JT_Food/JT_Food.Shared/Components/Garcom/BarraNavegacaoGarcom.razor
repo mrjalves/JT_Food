@@ -1,11 +1,8 @@
 @using JT_Food.Shared.Domain.Enums
 @using JT_Food.Shared.Services.Interfaces
-@inject IAuthPerfilService AuthService
 @inject NavigationManager Navigation
 
-@if (AuthService.IsGarcom())
-{
-    <div class="barra-navegacao-garcom fixed-bottom bg-white border-top shadow-lg d-flex justify-content-around align-items-center py-2 d-md-none">
+<div class="barra-navegacao-garcom fixed-bottom bg-white border-top shadow-lg d-flex justify-content-around align-items-center py-2 d-md-none">
         <button class="btn btn-link text-decoration-none d-flex flex-column align-items-center p-0 @(IsActive("/mesas") ? "text-primary fw-bold" : "text-muted")"
                 @onclick='() => Navigation.NavigateTo("/mesas")'>
             <i class="bi bi-grid-fill fs-4"></i>
@@ -24,7 +21,6 @@
             <span style="font-size: 0.72rem;">KDS</span>
         </button>
     </div>
-}
 
 <style>
     .barra-navegacao-garcom {
@@ -34,11 +30,6 @@
 </style>
 
 @code {
-    protected override void OnInitialized()
-    {
-        AuthService.OnSessaoAlterada += StateHasChanged;
-    }
-
     private bool IsActive(string url)
     {
         return Navigation.Uri.EndsWith(url, StringComparison.OrdinalIgnoreCase);

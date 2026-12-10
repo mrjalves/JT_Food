@@ -86,8 +86,35 @@ main.content-body {
    ADAPTAÇÕES TEMA ESCURO PARA COMPONENTES E TABELAS
    ================================================================= */
 [data-bs-theme="dark"] .card {
-    background-color: var(--surface-card);
-    border-color: var(--border-color);
+    background-color: var(--card-bg, var(--surface-card));
+    border-color: var(--card-border, var(--border-color));
+}
+
+[data-bs-theme="dark"] .bg-white {
+    background-color: var(--card-bg, var(--surface-card)) !important;
+    color: var(--text-color, #e2e8f0);
+}
+
+[data-bs-theme="dark"] .bg-light {
+    background-color: rgba(255, 255, 255, 0.06) !important;
+    color: var(--text-color, #e2e8f0) !important;
+}
+
+[data-bs-theme="dark"] .text-dark {
+    color: var(--heading-color, #f1f5f9) !important;
+}
+
+[data-bs-theme="dark"] .border,
+[data-bs-theme="dark"] .border-top,
+[data-bs-theme="dark"] .border-bottom,
+[data-bs-theme="dark"] .border-light-subtle {
+    border-color: var(--card-border, var(--border-color)) !important;
+}
+
+[data-bs-theme="dark"] .modal-content {
+    background-color: var(--card-bg, var(--surface-card));
+    color: var(--text-color, #e2e8f0);
+    border-color: var(--card-border, var(--border-color));
 }
 
 [data-bs-theme="dark"] .card-header,
