@@ -26,14 +26,20 @@
     <link rel="stylesheet" href="_content/JT_Food.Shared/app.css" />
     <link rel="stylesheet" href="app.css" />
     <link rel="stylesheet" href="JT_Food.styles.css" />
-    <link rel="icon" href="data:,">
+    <link rel="icon" type="image/svg+xml" href="_content/JT_Food.Shared/favicon.svg">
 </head>
 
 <body>
 
     <div class="status-bar-safe-area"></div>
 
-    <div id="app">Loading...</div>
+    <div id="app">
+        <div style="display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:100vh;background:#f8fafc;font-family:Inter,sans-serif;gap:14px;">
+            <img src="_content/JT_Food.Shared/logos/jtec-simbolo.svg" alt="JTEC" style="width:56px;height:56px;" />
+            <div style="font-weight:700;font-size:1.05rem;color:#0F2B4B;">JT Food</div>
+            <div style="font-size:0.85rem;color:#64748b;">Carregando ambiente...</div>
+        </div>
+    </div>
 
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
     <script
