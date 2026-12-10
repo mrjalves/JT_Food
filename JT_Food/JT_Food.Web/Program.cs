@@ -189,6 +189,8 @@ app.UseAuthorization();
 app.UseAntiforgery();
 app.MapStaticAssets();
 
+app.MapGet("/favicon.ico", () => Results.Redirect("/_content/JT_UserInterface.Shared/favicon.svg?v=2"));
+
 app.MapGet("/health", () => Results.Ok(new
 {
     status = "Healthy",
