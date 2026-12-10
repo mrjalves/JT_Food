@@ -10,6 +10,7 @@
 @inject MesaService MesaService
 @inject IMesaLayoutService MesaLayoutService
 @inject IAuthPerfilService AuthService
+@inject JT_Classes.Acessos.CurrentUserState CurrentUserState
 @inject CaixaLogic CaixaLogic
 @inject NavigationManager Navigation
 @inject IJSRuntime JSRuntime
@@ -103,10 +104,13 @@
 
     protected override async Task OnInitializedAsync()
     {
+        AuthService.OnSessaoAlterada += OnSessaoAlterada;
         var statusCaixa = await CaixaLogic.ObterCaixaAbertoAsync();
         caixaAberto = statusCaixa.Sucesso;
         await CarregarMesasAsync();
     }
+
+    private void OnSessaoAlterada() => InvokeAsync(StateHasChanged);
 
     private async Task AlterarModoVisualizacaoAsync(string novoModo)
     {
@@ -203,10 +207,28 @@
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (firstRender && _pageRef == null)
+        if (firstRender)
         {
-            _pageRef = DotNetObjectReference.Create(this);
-            try { await JSRuntime.InvokeVoidAsync("JTHotkeys.enableNewHotkeys", _pageRef); } catch { }
+            await AuthService.ObterUsuarioLogadoAsync();
+            if (!AuthService.IsGerente() && CurrentUserState.Autenticado)
+            {
+                await AuthService.SetOperadorLogadoAsync(new JT_Classes.Acessos.Usuario
+                {
+                    Id = CurrentUserState.UsuarioID,
+                    Nome = !string.IsNullOrWhiteSpace(CurrentUserState.UsuarioName) ? CurrentUserState.UsuarioName : "Operador",
+                    Email = CurrentUserState.Email ?? string.Empty,
+                    Role = !string.IsNullOrWhiteSpace(CurrentUserState.Role) ? CurrentUserState.Role : "Gerente",
+                    Ativo = true
+                });
+            }
+
+            if (_pageRef == null)
+            {
+                _pageRef = DotNetObjectReference.Create(this);
+                try { await JSRuntime.InvokeVoidAsync("JTHotkeys.enableNewHotkeys", _pageRef); } catch { }
+            }
+
+            StateHasChanged();
         }
         await base.OnAfterRenderAsync(firstRender);
     }
@@ -220,6 +242,7 @@
 
     public void Dispose()
     {
+        AuthService.OnSessaoAlterada -= OnSessaoAlterada;
         try
         {
             if (_pageRef != null)
