@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.Json;
 using System.Threading.Tasks;
+using JT_Classes.Acessos;
 using JT_Classes.Restaurante;
 using JT_Food.Shared.Domain.Entities;
 using JT_Food.Shared.Domain.Enums;
@@ -13,21 +15,32 @@ namespace JT_Food.Shared.Services.Implementations
 {
     public class MesaLayoutService : IMesaLayoutService
     {
+        private const string LAYOUT_STORAGE_KEY = "JT_FOOD_SALAO_LAYOUT_V1";
         private readonly MesaService _mesaService;
         private readonly ComandaService _comandaService;
+        private readonly ISecureStorageService? _storage;
         private readonly ILogger<MesaLayoutService>? _logger;
         private readonly List<AmbienteSalao> _ambientes = new();
         private readonly List<ElementoSalao> _elementos = new();
         private readonly object _syncLock = new();
+        private bool _layoutCarregado;
+
+        private sealed class LayoutPersistidoDto
+        {
+            public List<AmbienteSalao> Ambientes { get; set; } = new();
+            public List<ElementoSalao> Elementos { get; set; } = new();
+        }
 
         public MesaLayoutService(
             MesaService mesaService,
             ComandaService comandaService,
-            ILogger<MesaLayoutService>? logger = null)
+            ILogger<MesaLayoutService>? logger = null,
+            ISecureStorageService? storage = null)
         {
             _mesaService = mesaService;
             _comandaService = comandaService;
             _logger = logger;
+            _storage = storage;
             InicializarLayoutPadrao();
         }
 
@@ -219,8 +232,71 @@ namespace JT_Food.Shared.Services.Implementations
             return limpo;
         }
 
+        private static bool EhElementoDecorativo(ElementoSalao elem) =>
+            elem.Formato == FormatoElementoSalao.PalcoCouvert ||
+            elem.Formato == FormatoElementoSalao.Caixa ||
+            elem.Formato == FormatoElementoSalao.Divisoria;
+
+        private async Task GarantirLayoutCarregadoAsync()
+        {
+            if (_layoutCarregado || _storage == null) return;
+
+            try
+            {
+                var raw = await _storage.GetTokenAsync(LAYOUT_STORAGE_KEY);
+                if (!string.IsNullOrWhiteSpace(raw))
+                {
+                    var dto = JsonSerializer.Deserialize<LayoutPersistidoDto>(raw);
+                    if (dto != null && dto.Ambientes.Any())
+                    {
+                        lock (_syncLock)
+                        {
+                            _ambientes.Clear();
+                            _ambientes.AddRange(dto.Ambientes);
+                            _elementos.Clear();
+                            _elementos.AddRange(dto.Elementos);
+                        }
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogWarning(ex, "Falha ao carregar layout persistido do salão.");
+            }
+            finally
+            {
+                _layoutCarregado = true;
+            }
+        }
+
+        private async Task PersistirLayoutAsync()
+        {
+            if (_storage == null) return;
+
+            try
+            {
+                LayoutPersistidoDto snapshot;
+                lock (_syncLock)
+                {
+                    snapshot = new LayoutPersistidoDto
+                    {
+                        Ambientes = _ambientes.ToList(),
+                        Elementos = _elementos.ToList()
+                    };
+                }
+                var json = JsonSerializer.Serialize(snapshot);
+                await _storage.SetTokenAsync(LAYOUT_STORAGE_KEY, json);
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogWarning(ex, "Falha ao persistir layout do salão.");
+            }
+        }
+
         private async Task<List<JT_Classes.Restaurante.Mesa>> SincronizarMesasEComandasAsync()
         {
+            await GarantirLayoutCarregadoAsync();
+
             List<JT_Classes.Restaurante.Mesa> mesasDb = new();
             List<JT_Classes.Restaurante.Comanda> comandasDb = new();
 
@@ -299,7 +375,13 @@ namespace JT_Food.Shared.Services.Implementations
                 // 1. Garantir que toda mesa cadastrada no banco/modal exista como elemento visual no Mapa Operacional
                 foreach (var m in mesasUnicas)
                 {
+                    var ehDecorativo = _elementos.Any(e =>
+                        EhElementoDecorativo(e) &&
+                        ComandaOperacionalService.MesmaMesa(e.Identificacao, m.Identificacao));
+                    if (ehDecorativo) continue;
+
                     var existente = _elementos.FirstOrDefault(e =>
+                        !EhElementoDecorativo(e) &&
                         e.Capacidade > 0 &&
                         ComandaOperacionalService.MesmaMesa(e.Identificacao, m.Identificacao));
 
@@ -314,7 +396,7 @@ namespace JT_Food.Shared.Services.Implementations
                 }
 
                 // 2. Atualizar status real de cada elemento com base nas comandas realmente abertas
-                foreach (var elem in _elementos.Where(e => e.Capacidade > 0))
+                foreach (var elem in _elementos.Where(e => !EhElementoDecorativo(e) && e.Capacidade > 0))
                 {
                     var cmdsDaMesa = comandasAbertas
                         .Where(c => !string.IsNullOrWhiteSpace(c.MesaId) &&
@@ -434,28 +516,38 @@ namespace JT_Food.Shared.Services.Implementations
             }
         }
 
-        public Task<bool> RemoverElementoPorIdentificacaoAsync(string identificacaoMesa)
+        public async Task<bool> RemoverElementoPorIdentificacaoAsync(string identificacaoMesa)
         {
-            if (string.IsNullOrWhiteSpace(identificacaoMesa)) return Task.FromResult(false);
+            if (string.IsNullOrWhiteSpace(identificacaoMesa)) return false;
+            await GarantirLayoutCarregadoAsync();
+
+            bool removido;
             lock (_syncLock)
             {
-                int removidos = _elementos.RemoveAll(e =>
+                removido = _elementos.RemoveAll(e =>
+                    !EhElementoDecorativo(e) &&
                     e.Capacidade > 0 &&
-                    ComandaOperacionalService.MesmaMesa(e.Identificacao, identificacaoMesa));
-                return Task.FromResult(removidos > 0);
+                    ComandaOperacionalService.MesmaMesa(e.Identificacao, identificacaoMesa)) > 0;
             }
+            if (removido)
+            {
+                await PersistirLayoutAsync();
+            }
+            return removido;
         }
 
-        public Task<List<AmbienteSalao>> ObterAmbientesAsync()
+        public async Task<List<AmbienteSalao>> ObterAmbientesAsync()
         {
+            await GarantirLayoutCarregadoAsync();
             lock (_syncLock)
             {
-                return Task.FromResult(_ambientes.OrderBy(a => a.Ordem).ToList());
+                return _ambientes.OrderBy(a => a.Ordem).ToList();
             }
         }
 
-        public Task<AmbienteSalao> SalvarAmbienteAsync(AmbienteSalao ambiente)
+        public async Task<AmbienteSalao> SalvarAmbienteAsync(AmbienteSalao ambiente)
         {
+            await GarantirLayoutCarregadoAsync();
             lock (_syncLock)
             {
                 if (ambiente.Id == 0)
@@ -469,18 +561,25 @@ namespace JT_Food.Shared.Services.Implementations
                     if (idx >= 0) _ambientes[idx] = ambiente;
                     else _ambientes.Add(ambiente);
                 }
-                return Task.FromResult(ambiente);
             }
+            await PersistirLayoutAsync();
+            return ambiente;
         }
 
-        public Task<bool> ExcluirAmbienteAsync(int id)
+        public async Task<bool> ExcluirAmbienteAsync(int id)
         {
+            await GarantirLayoutCarregadoAsync();
+            bool removido;
             lock (_syncLock)
             {
-                var removido = _ambientes.RemoveAll(a => a.Id == id) > 0;
+                removido = _ambientes.RemoveAll(a => a.Id == id) > 0;
                 _elementos.RemoveAll(e => e.AmbienteId == id);
-                return Task.FromResult(removido);
             }
+            if (removido)
+            {
+                await PersistirLayoutAsync();
+            }
+            return removido;
         }
 
         public async Task<List<ElementoSalao>> ObterElementosPorAmbienteAsync(int ambienteId)
@@ -492,8 +591,9 @@ namespace JT_Food.Shared.Services.Implementations
             }
         }
 
-        public Task<bool> SalvarElementoAsync(ElementoSalao elemento)
+        public async Task<bool> SalvarElementoAsync(ElementoSalao elemento)
         {
+            await GarantirLayoutCarregadoAsync();
             lock (_syncLock)
             {
                 if (elemento.Id == 0)
@@ -507,12 +607,14 @@ namespace JT_Food.Shared.Services.Implementations
                     if (idx >= 0) _elementos[idx] = elemento;
                     else _elementos.Add(elemento);
                 }
-                return Task.FromResult(true);
             }
+            await PersistirLayoutAsync();
+            return true;
         }
 
-        public Task<bool> SalvarElementosEmLoteAsync(List<ElementoSalao> elementos)
+        public async Task<bool> SalvarElementosEmLoteAsync(List<ElementoSalao> elementos)
         {
+            await GarantirLayoutCarregadoAsync();
             lock (_syncLock)
             {
                 var ambientesAfetados = elementos.Select(e => e.AmbienteId).Distinct().ToList();
@@ -528,17 +630,24 @@ namespace JT_Food.Shared.Services.Implementations
                     if (idx >= 0) _elementos[idx] = elemento;
                     else _elementos.Add(elemento);
                 }
-                return Task.FromResult(true);
             }
+            await PersistirLayoutAsync();
+            return true;
         }
 
-        public Task<bool> ExcluirElementoAsync(int id)
+        public async Task<bool> ExcluirElementoAsync(int id)
         {
+            await GarantirLayoutCarregadoAsync();
+            bool removido;
             lock (_syncLock)
             {
-                var removido = _elementos.RemoveAll(e => e.Id == id) > 0;
-                return Task.FromResult(removido);
+                removido = _elementos.RemoveAll(e => e.Id == id) > 0;
             }
+            if (removido)
+            {
+                await PersistirLayoutAsync();
+            }
+            return removido;
         }
 
         public Task<ElementoSalao?> ObterElementoPorIdentificacaoAsync(string identificacao)

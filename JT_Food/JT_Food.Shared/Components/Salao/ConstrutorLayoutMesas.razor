@@ -502,8 +502,14 @@
         elementoSelecionado = novo;
     }
 
+    private readonly List<string> mesasRemovidas = new();
+
     private void ExcluirElemento(ElementoSalao elem)
     {
+        if (elem.Capacidade > 0 && !string.IsNullOrWhiteSpace(elem.Identificacao))
+        {
+            mesasRemovidas.Add(elem.Identificacao);
+        }
         elementosAmbiente.Remove(elem);
         if (elementoSelecionado?.Id == elem.Id)
         {
@@ -560,7 +566,31 @@
         try
         {
             var todasDb = await MesaService.GetAll() ?? new();
-            foreach (var elem in elementosAmbiente.Where(e => e.Capacidade > 0 && !string.IsNullOrWhiteSpace(e.Identificacao)))
+
+            // Excluir do banco as mesas que foram removidas no construtor visual
+            foreach (var identRemovida in mesasRemovidas.ToList())
+            {
+                var paraExcluir = todasDb
+                    .Where(m => !string.IsNullOrWhiteSpace(m.Identificacao) &&
+                                ComandaOperacionalService.MesmaMesa(m.Identificacao, identRemovida))
+                    .ToList();
+                foreach (var mesaDb in paraExcluir)
+                {
+                    if (mesaDb.Id > 0)
+                    {
+                        await MesaService.Delete(mesaDb.Id);
+                    }
+                    todasDb.Remove(mesaDb);
+                }
+            }
+            mesasRemovidas.Clear();
+
+            foreach (var elem in elementosAmbiente.Where(e =>
+                e.Capacidade > 0 &&
+                !string.IsNullOrWhiteSpace(e.Identificacao) &&
+                e.Formato != FormatoElementoSalao.PalcoCouvert &&
+                e.Formato != FormatoElementoSalao.Caixa &&
+                e.Formato != FormatoElementoSalao.Divisoria))
             {
                 var existente = todasDb.FirstOrDefault(m =>
                     !string.IsNullOrWhiteSpace(m.Identificacao) &&
