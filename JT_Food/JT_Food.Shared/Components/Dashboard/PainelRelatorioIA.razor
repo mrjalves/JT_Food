@@ -3,10 +3,9 @@
 @inject RelatorioIALogic RelatorioLogic
 @inject IIAAnalyticsService IAService
 
-<div class="painel-relatorio-ia card border-0 shadow" style="border-radius: 20px; overflow: hidden; border: 1px solid rgba(226, 232, 240, 0.8) !important; background: #ffffff;">
+<div class="painel-relatorio-ia card border-0 shadow">
     <!-- 1. Cabeçalho Executivo Ultra Premium -->
-    <div class="card-header p-4 position-relative text-white"
-         style="background: linear-gradient(135deg, #090d16 0%, #1e1b4b 45%, #312e81 80%, #2563eb 100%); border-bottom: none;">
+    <div class="card-header ai-header-banner p-4 position-relative">
         <div class="d-flex flex-wrap justify-content-between align-items-center gap-3">
             <div class="d-flex align-items-center gap-3">
                 <div class="ai-spark-box shadow">
@@ -14,14 +13,14 @@
                 </div>
                 <div>
                     <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
-                        <h4 class="mb-0 fw-bold ai-title" style="color: #ffffff !important; letter-spacing: -0.02em;">
+                        <h4 class="mb-0 fw-bold ai-title" style="letter-spacing: -0.02em;">
                             Consultor Executivo IA <span class="ai-brand-badge">— JT_Food Insights</span>
                         </h4>
                         <span class="badge rounded-pill ai-status-badge">
                             <span class="ai-pulse-dot"></span> Motor Ativo
                         </span>
                     </div>
-                    <p class="mb-0 small ai-subtitle" style="color: rgba(226, 232, 240, 0.9) !important;">
+                    <p class="mb-0 small ai-subtitle">
                         Diagnósticos inteligentes, otimização de cardápio e detecção em tempo real de gargalos operacionais
                     </p>
                 </div>
@@ -129,7 +128,21 @@
     /* Estilos Gerais do Painel IA */
     .painel-relatorio-ia {
         font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+        border-radius: 20px;
+        overflow: hidden;
+        border: 1px solid var(--card-border, var(--border-color, rgba(226, 232, 240, 0.8))) !important;
+        background: var(--card-bg, var(--surface-card, #ffffff));
         box-shadow: 0 10px 25px -5px rgba(15, 23, 42, 0.08), 0 8px 10px -6px rgba(15, 23, 42, 0.04) !important;
+    }
+
+    .ai-header-banner {
+        background: linear-gradient(135deg, #f8fafc 0%, #eef2ff 55%, #e0e7ff 100%);
+        border-bottom: 1px solid var(--card-border, var(--border-color, #e2e8f0));
+    }
+
+    [data-bs-theme="dark"] .ai-header-banner {
+        background: linear-gradient(135deg, #090d16 0%, #1e1b4b 45%, #312e81 80%, #2563eb 100%);
+        border-bottom: none;
     }
 
     .ai-spark-box {
@@ -147,33 +160,51 @@
     }
 
     .ai-title {
-        color: #ffffff !important;
+        color: var(--heading-color, #0f172a) !important;
         font-size: 1.25rem;
         line-height: 1.2;
     }
 
+    [data-bs-theme="dark"] .ai-title {
+        color: #ffffff !important;
+    }
+
     .ai-brand-badge {
-        color: #93c5fd !important;
+        color: #4f46e5 !important;
         font-weight: 500;
         font-size: 0.95rem;
     }
 
+    [data-bs-theme="dark"] .ai-brand-badge {
+        color: #93c5fd !important;
+    }
+
     .ai-subtitle {
-        color: #e2e8f0 !important;
+        color: var(--text-muted, #475569) !important;
         font-size: 0.85rem;
         line-height: 1.4;
     }
 
+    [data-bs-theme="dark"] .ai-subtitle {
+        color: rgba(226, 232, 240, 0.9) !important;
+    }
+
     .ai-status-badge {
-        background: rgba(16, 185, 129, 0.25) !important;
-        color: #34d399 !important;
-        border: 1px solid rgba(52, 211, 153, 0.4) !important;
+        background: rgba(16, 185, 129, 0.12) !important;
+        color: #047857 !important;
+        border: 1px solid rgba(16, 185, 129, 0.35) !important;
         font-size: 0.72rem;
         font-weight: 600;
         padding: 4px 10px;
         display: inline-flex;
         align-items: center;
         gap: 5px;
+    }
+
+    [data-bs-theme="dark"] .ai-status-badge {
+        background: rgba(16, 185, 129, 0.25) !important;
+        color: #34d399 !important;
+        border: 1px solid rgba(52, 211, 153, 0.4) !important;
     }
 
     .ai-pulse-dot {
@@ -193,9 +224,9 @@
 
     /* Botão Atualizar */
     .btn-ai-refresh {
-        background: rgba(255, 255, 255, 0.12);
-        color: #ffffff !important;
-        border: 1px solid rgba(255, 255, 255, 0.25);
+        background: var(--card-bg, #ffffff);
+        color: var(--heading-color, #1e293b) !important;
+        border: 1px solid var(--card-border, #cbd5e1);
         border-radius: 9999px;
         padding: 8px 18px;
         font-weight: 600;
@@ -204,10 +235,21 @@
         backdrop-filter: blur(8px);
     }
     .btn-ai-refresh:hover:not(:disabled) {
+        background: #4f46e5;
+        color: #ffffff !important;
+        border-color: #4f46e5;
+        transform: translateY(-1px);
+        box-shadow: 0 4px 14px rgba(79, 70, 229, 0.25);
+    }
+    [data-bs-theme="dark"] .btn-ai-refresh {
+        background: rgba(255, 255, 255, 0.12);
+        color: #ffffff !important;
+        border: 1px solid rgba(255, 255, 255, 0.25);
+    }
+    [data-bs-theme="dark"] .btn-ai-refresh:hover:not(:disabled) {
         background: #ffffff;
         color: #1e1b4b !important;
         border-color: #ffffff;
-        transform: translateY(-1px);
         box-shadow: 0 4px 14px rgba(0, 0, 0, 0.2);
     }
     .btn-ai-refresh:disabled {
@@ -217,8 +259,8 @@
 
     /* Abas de Ação */
     .ai-tabs-bar {
-        background: #f8fafc;
-        border-bottom: 1px solid #e2e8f0;
+        background: var(--surface-bg, #f8fafc);
+        border-bottom: 1px solid var(--card-border, var(--border-color, #e2e8f0));
     }
 
     .ai-tab-btn {
@@ -236,15 +278,15 @@
     }
 
     .ai-tab-btn.inactive {
-        background: #ffffff;
-        color: #475569;
-        border-color: #e2e8f0;
+        background: var(--card-bg, var(--surface-card, #ffffff));
+        color: var(--text-color, #475569);
+        border-color: var(--card-border, var(--border-color, #e2e8f0));
         box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
     }
     .ai-tab-btn.inactive:hover:not(:disabled) {
-        background: #f1f5f9;
-        color: #0f172a;
-        border-color: #cbd5e1;
+        background: var(--surface-bg, #f1f5f9);
+        color: var(--heading-color, #0f172a);
+        border-color: var(--border-color, #cbd5e1);
         transform: translateY(-1px);
         box-shadow: 0 3px 8px rgba(0, 0, 0, 0.06);
     }
@@ -316,13 +358,13 @@
     /* Conteúdo do Relatório */
     .relatorio-conteudo-wrapper {
         font-family: inherit;
-        color: #1e293b;
+        color: var(--text-color, #1e293b);
         line-height: 1.65;
     }
 
     .ai-section-box {
-        background: #ffffff;
-        border: 1px solid #e2e8f0;
+        background: var(--card-bg, var(--surface-card, #ffffff));
+        border: 1px solid var(--card-border, var(--border-color, #e2e8f0));
         border-radius: 14px;
         padding: 22px;
         margin-bottom: 20px;
@@ -330,17 +372,17 @@
         transition: all 0.2s ease;
     }
     .ai-section-box:hover {
-        border-color: #cbd5e1;
+        border-color: var(--border-color, #cbd5e1);
         box-shadow: 0 4px 12px rgba(0, 0, 0, 0.05);
     }
 
     .ai-section-title {
         font-size: 1.2rem;
         font-weight: 700;
-        color: #0f172a !important;
+        color: var(--heading-color, #0f172a) !important;
         margin-bottom: 1rem;
         padding-bottom: 0.65rem;
-        border-bottom: 2px solid #f1f5f9;
+        border-bottom: 2px solid var(--card-border, var(--border-color, #f1f5f9));
         display: flex;
         align-items: center;
         gap: 8px;
@@ -357,6 +399,10 @@
         gap: 6px;
     }
 
+    [data-bs-theme="dark"] .ai-category-title {
+        color: #60a5fa !important;
+    }
+
     .ai-insight-list {
         list-style: none;
         padding-left: 0;
@@ -364,31 +410,31 @@
     }
 
     .ai-insight-item {
-        background: #f8fafc;
-        border: 1px solid #f1f5f9;
+        background: var(--surface-bg, #f8fafc);
+        border: 1px solid var(--card-border, var(--border-color, #f1f5f9));
         border-radius: 10px;
         padding: 10px 14px;
         margin-bottom: 8px;
         font-size: 0.93rem;
-        color: #334155;
+        color: var(--text-color, #334155);
         transition: all 0.15s ease;
         line-height: 1.55;
     }
     .ai-insight-item:hover {
-        background: #ffffff;
-        border-color: #cbd5e1;
+        background: var(--card-bg, var(--surface-card, #ffffff));
+        border-color: var(--border-color, #cbd5e1);
         box-shadow: 0 2px 6px rgba(0, 0, 0, 0.04);
         transform: translateX(2px);
     }
 
     .ai-insight-item strong {
-        color: #0f172a !important;
+        color: var(--heading-color, #0f172a) !important;
         font-weight: 600;
     }
 
     .ai-meta-tag {
         font-size: 0.8rem;
-        color: #64748b;
+        color: var(--text-muted, #64748b);
         font-style: italic;
         margin-bottom: 1.25rem;
         display: block;
