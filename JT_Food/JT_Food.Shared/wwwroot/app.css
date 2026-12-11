@@ -164,6 +164,24 @@ main.content-body {
 }
 
 /* =================================================================
+   AJUSTE DE TAMANHO DA LOGO NO MENU LATERAL (SVG INLINE)
+   ================================================================= */
+.sidebar.expanded .brand-link .brand-logo-full {
+    height: 40px !important;
+    width: auto !important;
+    max-width: 185px !important;
+    aspect-ratio: 600 / 241;
+    flex-shrink: 0;
+}
+
+.sidebar:not(.expanded) .brand-link .brand-logo-compact {
+    height: 28px !important;
+    width: 28px !important;
+    max-width: 28px !important;
+    flex-shrink: 0;
+}
+
+/* =================================================================
    VALIDAÇÃO E COMPONENTES BLAZOR
    ================================================================= */
 .valid.modified:not([type=checkbox]) {
